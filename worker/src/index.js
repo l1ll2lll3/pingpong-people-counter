@@ -324,8 +324,9 @@ async function publicStats(env) {
 // ---------- 관계자 비밀번호 (HTTP Basic, 아이디는 아무거나) ----------
 async function sha(s) { return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))); }
 async function adminOk(request, env) {
+  if (!env.ADMIN_PASSWORD) return true;   // 비밀번호를 아직 정하지 않았으면 누구나 열림 (사용자 요청 2026-12-06)
   const h = request.headers.get("Authorization") || "";
-  if (!env.ADMIN_PASSWORD || !h.startsWith("Basic ")) return false;
+  if (!h.startsWith("Basic ")) return false;
   let pass;
   try {
     const raw = new TextDecoder().decode(Uint8Array.from(atob(h.slice(6)), (c) => c.charCodeAt(0)));
@@ -334,7 +335,6 @@ async function adminOk(request, env) {
   return crypto.subtle.timingSafeEqual(await sha(pass), await sha(env.ADMIN_PASSWORD));
 }
 function askPassword(env) {
-  if (!env.ADMIN_PASSWORD) return text("관계자 비밀번호가 아직 설정되지 않았습니다.", 503);
   return new Response("관계자 전용 페이지입니다. 비밀번호를 입력하세요.", {
     status: 401,
     headers: { "Content-Type": "text/plain; charset=utf-8", "WWW-Authenticate": 'Basic realm="staff", charset="UTF-8"' },
