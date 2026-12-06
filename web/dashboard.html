@@ -278,12 +278,11 @@
       const frac = Math.min(0.95, Math.max(0.05, (d.count - lo + 0.5) / (hi - lo)));
       marker.hidden = false; marker.style.left = `calc(${(li + frac) * 100 / 3}% )`;
     } else {
-      $("pill").className = "pill bad";
-      $("pill-text").textContent = d.last_ok_at ? `확인 불가 · 마지막 ${hm(d.last_ok_at)}` : "확인 불가";
-      if (d.last_ok_at) { big.className = "big old"; big.innerHTML = `${d.last_ok_count}<small>명</small>`; }
-      else { big.className = "big na"; big.textContent = "확인 불가"; }
-      badge.innerHTML = `<i style="background:var(--faint)"></i><span>확인 불가</span>`;
-      $("badge-sub").textContent = d.last_ok_at ? "회색 숫자는 마지막으로 센 인원" : "";
+      // 지금 상태를 그대로. 지난 숫자는 보여 주지 않는다 (사용자 요청)
+      $("pill").className = "pill bad"; $("pill-text").textContent = d.state || "측정 못함";
+      big.className = "big na"; big.textContent = d.state || "측정 못함";
+      badge.innerHTML = `<i style="background:var(--faint)"></i><span>측정 못함</span>`;
+      $("badge-sub").textContent = "";
       LEVELS.forEach((l, i) => { $("lv" + i).style.background = "var(--empty)"; $("ln" + i).textContent = `${l.name} ${l.range}`; });
       marker.hidden = true;
     }
@@ -295,7 +294,7 @@
     const d = cache.now, heat = cache.heat;
     if (!d) return;
     if (!d.ok) {
-      $("compare").innerHTML = `${esc(d.line)}${d.last ? `<span class="muted">${esc(d.last)}</span>` : ""}<span class="muted">${esc(d.details.join(" "))}${d.note ? " " + esc(d.note) : ""}</span>`;
+      $("compare").innerHTML = `${esc(d.line)}<span class="muted">${esc(d.details.join(" "))}</span>`;
       return;
     }
     const t = kst(d.updated), wd = t.getUTCDay(), h = t.getUTCHours();

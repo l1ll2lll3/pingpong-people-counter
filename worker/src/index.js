@@ -148,24 +148,7 @@ function dur(sec) {
   return `${Math.floor(sec / 86400)}일`;
 }
 
-/** 지난 4주 같은 요일·같은 시간대에 기록이 있었는지. null이면 판단할 만큼 기록이 쌓이지 않음 */
-async function usualAtThisHour(env, nowSec) {
-  const hour = nowSec - (nowSec % 3600);   // 한국 시간도 정시 단위가 같다 (+9시간)
-  const first = await env.DB.prepare("SELECT MIN(start) AS s FROM slots").first();
-  if (!first || first.s == null || nowSec - first.s < 7 * 86400) return null;
-  let weeks = 0, checked = 0;
-  for (let k = 1; k <= 4; k++) {
-    const from = hour - k * 7 * 86400;
-    if (from < first.s) break;
-    checked++;
-    const r = await env.DB.prepare("SELECT 1 FROM slots WHERE start >= ?1 AND start < ?2 AND n > 0 LIMIT 1").bind(from, from + 3600).first();
-    if (r) weeks++;
-  }
-  return checked ? { weeks, checked } : null;
-}
-
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
-const agoText = (sec) => (sec < 60 ? "방금" : `${dur(sec)} 전`);
 /** "18:45부터 5분째" (1분이 안 됐으면 "18:45부터") */
 const sinceText = (at, sec) => (sec < 60 ? `${kstTime(at)}부터` : `${kstTime(at)}부터 ${dur(sec)}째`);
 
@@ -178,22 +161,19 @@ async function sentence(env) {
   const row = await env.DB.prepare(
     "SELECT count, status, updated, since, last_ok_count, last_ok_at FROM latest WHERE id = 1").first();
   const now = Math.floor(Date.now() / 1000);
-  const out = { ok: false, line: "", last: "", age: 0, details: [], note: "", place, status: "nodata" };
-  if (!row) { out.line = `${place} 인원 정보가 아직 없습니다.`; return out; }
+  // 지금 상태를 그대로 쓴다. 측정하지 못할 때 지난 숫자는 보여 주지 않는다 (사용자 요청 2026-12-06)
+  const out = { ok: false, state: "기록 없음", line: "", last: "", age: 0, details: [], note: "", place, status: "nodata" };
+  if (!row) { out.line = `${place} 인원 기록이 아직 없습니다.`; return out; }
   Object.assign(out, row);
 
   const age = now - row.updated;
   const alive = age < STALE_SEC;   // 탁구장 PC에서 2분 안에 소식이 왔는가
-  if (row.last_ok_at) {
-    const n = row.last_ok_count;
-    out.last = `마지막으로 센 인원은 ${n === 0 ? "0명(회원 없음)" : `대략 ${n}명`}입니다. (${kstTime(row.last_ok_at)}, ${agoText(now - row.last_ok_at)})`;
-  }
 
   if (alive && row.status === "ok") {
     const t = kstTime(row.updated);
-    out.ok = true; out.age = age; out.last = "";
+    out.ok = true; out.age = age; out.state = "정상";
     if (row.count === 0) {
-      out.line = `현재(${t}) ${place}엔 회원이 없습니다.`;
+      out.line = `현재(${t}) ${place}엔 회원이 없습니다. (0명)`;
       out.details.push("카메라로 센 결과 0명입니다. 카메라에 보이지 않는 곳에 있는 사람은 세지 못합니다.");
     } else {
       out.line = `현재(${t}) ${place}엔 대략 ${row.count}명의 회원이 있습니다.`;
@@ -202,29 +182,23 @@ async function sentence(env) {
     return out;
   }
 
-  out.line = `지금은 ${place} 인원을 확인할 수 없습니다.`;
   const since = row.since || row.updated;
-  if (alive && row.status === "disconnected") {
-    out.details.push(`탁구장 PC는 켜져 있지만 ${sinceText(since, now - since)} 카메라 연결이 끊겨 있습니다. 자동으로 다시 연결하는 중입니다.`);
-    return out;
-  }
-  if (alive && row.status === "starting") {
-    out.details.push("탁구장 PC 프로그램이 방금 시작되어 카메라에 연결하는 중입니다. 잠시 후 숫자가 나옵니다.");
-    return out;
-  }
-  if (row.status === "stopped") {
-    out.details.push(`${kstTime(row.updated)}에 탁구장 PC의 인원 세기 프로그램이 종료되었습니다.`);
+  if (row.status === "stopped") {   // 프로그램이 종료를 알렸으면 그 뒤로 소식이 없는 게 정상
+    out.state = "측정 안 함";
+    out.line = `지금은 ${place} 인원을 측정하지 않고 있습니다. 인원 세기 프로그램이 꺼져 있습니다.`;
+    out.details.push(`${kstTime(since)}에 프로그램이 꺼졌습니다.`);
+  } else if (!alive) {
+    out.state = "측정 못함";
+    out.line = `지금은 ${place} 인원을 측정하지 못하고 있습니다.`;
+    out.details.push(`${kstTime(row.updated)} 이후 탁구장 PC에서 소식이 없습니다. PC가 꺼졌거나 인터넷이 끊겼을 수 있습니다.`);
+  } else if (row.status === "disconnected") {
+    out.state = "카메라 연결 안 됨";
+    out.line = `지금은 ${place} 카메라(RTSP)에 연결되지 않아 인원을 측정하지 못하고 있습니다.`;
+    out.details.push(`${sinceText(since, now - since)} 연결이 끊겨 있고, 자동으로 다시 연결하는 중입니다.`);
   } else {
-    const before = row.status === "disconnected" ? " (그 전에는 카메라 연결이 끊긴 상태였습니다)" : "";
-    out.details.push(`${sinceText(row.updated, age)} 탁구장 PC에서 소식이 없습니다${before}. PC가 꺼졌거나 인터넷이 끊겼을 수 있습니다.`);
-  }
-  const usual = await usualAtThisHour(env, now);
-  if (usual) {
-    const k = new Date((now + 9 * 3600) * 1000);
-    const when = `${WD[k.getUTCDay()]}요일 ${k.getUTCHours()}시대`;
-    out.note = usual.weeks >= Math.ceil(usual.checked / 2)
-      ? `지난 ${usual.checked}주 중 ${usual.weeks}주는 이 시간(${when})에 기록이 있었습니다. 장비나 인터넷 문제일 수 있습니다.`
-      : `지난 ${usual.checked}주 동안 이 시간(${when})에는 기록이 ${usual.weeks ? "거의 " : ""}없었습니다. 영업 시간이 아니거나 PC를 꺼 둔 것으로 보입니다.`;
+    out.state = "연결 중";
+    out.line = `${place} 인원 세기 프로그램이 방금 켜져 카메라에 연결하는 중입니다.`;
+    out.details.push("잠시 후 숫자가 나옵니다.");
   }
   return out;
 }
