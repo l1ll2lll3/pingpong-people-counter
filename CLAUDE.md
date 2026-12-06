@@ -19,7 +19,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 받는 서버는 Cloudflare Workers + D1으로 정했다(사용자 결정 2026-12-06; fly.io는 로그인한 계정이 체험 종료라 카드가 필요해서 제외). 주소는 `https://pingpong-count.hongjeme.workers.dev`, 코드는 `worker/`(src/index.js, schema.sql, wrangler.toml)다. D1에는 `latest`(지금 값 1줄)와 `slots`(10분 단위 n/sum/max/min/down)를 두고, `/stats.json?unit=hour|day|week|month|quarter|half|year|weekday_hour`로 한국 시간 기준 집계를 낸다. 토큰은 Worker secret `API_TOKEN`과 `config.json`의 `api_token`에 같은 값으로 들어 있다(출력하지 말 것). KV는 무료 쓰기가 하루 1,000번이라 쓰지 말 것. 무료 요청 한도(하루 10만)를 넘지 않게 인원 페이지는 15초마다 읽는다.
 - Cloudflare는 Python 기본 User-Agent(`Python-urllib`)를 403(error 1010)으로 막는다. 그래서 `Poster`가 `User-Agent: PingPongPeopleCounter/1.0`을 붙인다.
 - 시작 직후 30초 동안은 프레임이 없어도 `disconnected`가 아니라 `starting`으로 둔다(재시작마다 통계에 가짜 끊김이 쌓이지 않게).
-- 아직 안 한 것: Windows 실제 설치와 CPU 측정, `/stats` 그래프 페이지, 홈페이지에 붙이기(링크·iframe·스크립트 중 선택).
+- 통계 페이지는 `web/stats.html`(Worker의 `/stats`)이다. 바깥 라이브러리 없이 SVG로 그리고, 색은 한 가지 파랑(막대)과 같은 파랑의 순차 단계(히트맵)만 쓴다. `?theme=light|dark`로 색 모드를 고정해 볼 수 있다. 시간 축은 기록이 없는 새벽을 맨 뒤로 돌려 영업 시간이 이어지게 한다.
+- 아직 안 한 것: Windows 실제 설치와 CPU 측정, 홈페이지에 붙이기(링크·iframe·스크립트 중 선택).
 
 ## 환경
 

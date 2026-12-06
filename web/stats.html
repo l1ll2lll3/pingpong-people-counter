@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>탁구장 인원 통계</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface-1: #ffffff;
+    --text-primary: #191919; --text-secondary: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --series-1: #257de0; --series-1-hover: #1757ac;
+    --empty: #f0f0f0; --good: #0aac23; --warning: #fbb315;
+    --wash: rgba(37,125,224,0.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface-1: #191919;
+      --text-primary: #efefef; --text-secondary: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --series-1: #338ced; --series-1-hover: #84b9f3;
+      --empty: #232323; --wash: rgba(51,140,237,0.14);
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series-1: #338ced; --series-1-hover: #84b9f3;
+    --empty: #232323; --wash: rgba(51,140,237,0.14);
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .viz-root { min-height: 100vh; background: var(--page); color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif;
+    padding: 20px 16px 40px; }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  header a { color: var(--text-secondary); font-size: 14px; text-decoration: none; }
+  header a:hover { color: var(--text-primary); }
+
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 640px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; }
+  .tile { padding: 14px 16px; min-width: 0; }
+  .tile .label { font-size: 13px; color: var(--text-secondary); }
+  .tile .value { font-size: 34px; font-weight: 700; line-height: 1.2; margin-top: 4px; }
+  .tile .value small { font-size: 16px; font-weight: 600; margin-left: 2px; }
+  .tile .sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }
+  .dot.bad { background: var(--warning); }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 16px; }
+  .seg { display: inline-flex; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 3px; }
+  .seg button { border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: 14px;
+    padding: 6px 12px; border-radius: 7px; cursor: pointer; }
+  .seg button:hover { background: var(--wash); color: var(--text-primary); }
+  .seg button[aria-pressed="true"] { background: var(--series-1); color: #fff; font-weight: 600; }
+  .filters .name { font-size: 13px; color: var(--text-secondary); margin-right: 6px; }
+
+  .card { padding: 16px; margin-bottom: 16px; min-width: 0; }
+  .card h2 { font-size: 16px; margin: 0 0 2px; }
+  .card .desc { font-size: 13px; color: var(--text-secondary); margin: 0 0 12px; }
+  .chart { position: relative; width: 100%; }
+  .scroll { max-width: 100%; }
+  .scroll { overflow-x: auto; }
+  .empty-msg { color: var(--text-secondary); font-size: 14px; padding: 36px 0; text-align: center; }
+
+  svg text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  svg .peak { fill: var(--text-primary); font-weight: 600; }
+  .legend { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-top: 10px; flex-wrap: wrap; }
+  .legend .ramp { display: inline-flex; gap: 2px; }
+  .legend .ramp i, .legend .sw { width: 16px; height: 12px; border-radius: 3px; display: inline-block; }
+
+  #tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-1); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.45;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.15); display: none; white-space: nowrap; }
+  #tip b { font-size: 15px; }
+  #tip .muted { color: var(--text-secondary); }
+
+  details { margin-top: 12px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--text-secondary); }
+  table { border-collapse: collapse; margin-top: 8px; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 600; }
+  footer { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="wrap">
+  <header>
+    <h1>탁구장 인원 통계</h1>
+    <a href="./">← 현재 인원</a>
+  </header>
+
+  <section class="tiles">
+    <div class="tile"><div class="label">지금</div><div class="value" id="t-now">-</div>
+      <div class="sub"><span id="t-dot" class="dot bad"></span><span id="t-now-sub">불러오는 중</span></div></div>
+    <div class="tile"><div class="label">오늘 평균</div><div class="value" id="t-today-avg">-</div><div class="sub" id="t-today-sub">&nbsp;</div></div>
+    <div class="tile"><div class="label">오늘 최대</div><div class="value" id="t-today-max">-</div><div class="sub">&nbsp;</div></div>
+    <div class="tile"><div class="label" id="t-period-label">기간 평균</div><div class="value" id="t-period-avg">-</div><div class="sub" id="t-period-sub">&nbsp;</div></div>
+  </section>
+
+  <div class="filters">
+    <div><span class="name">기간</span><span class="seg" id="f-days">
+      <button data-v="7">7일</button><button data-v="30">30일</button><button data-v="90">90일</button><button data-v="365">1년</button><button data-v="0">전체</button>
+    </span></div>
+  </div>
+
+  <section class="card">
+    <h2>언제 붐비나요?</h2>
+    <p class="desc">요일 × 시간대별 평균 인원. 아래 범례의 오른쪽 색에 가까울수록 사람이 많았습니다.</p>
+    <div class="scroll"><div class="chart" id="c-heat"></div></div>
+    <div class="legend" id="heat-legend"></div>
+  </section>
+
+  <section class="card">
+    <h2>시간대별 평균 인원</h2>
+    <p class="desc">선택한 기간의 모든 날을 시간대별로 모은 평균입니다.</p>
+    <div class="chart" id="c-hour"></div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+      <div><h2>기간별 평균 인원</h2><p class="desc">막대 위에 마우스를 올리거나 누르면 최대 인원도 보입니다.</p></div>
+      <span class="seg" id="f-unit">
+        <button data-v="day">일</button><button data-v="week">주</button><button data-v="month">월</button><button data-v="quarter">분기</button><button data-v="half">반기</button><button data-v="year">년</button>
+      </span>
+    </div>
+    <div class="chart" id="c-trend"></div>
+    <details><summary>표로 보기</summary><div id="trend-table"></div></details>
+  </section>
+
+  <footer>
+    10분마다 모은 기록으로 계산합니다. 탁구장 PC가 꺼져 있던 시간은 기록이 없어 평균에 넣지 않습니다.
+    시간은 한국 시간 기준입니다.
+  </footer>
+</div>
+</div>
+<div id="tip" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const theme = new URLSearchParams(location.search).get("theme");
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  const DAY_MS = 864e5, KST_MS = 9 * 3600e3, STALE_SEC = 120;
+  const WD = ["일", "월", "화", "수", "목", "금", "토"];
+  const WD_ORDER = [1, 2, 3, 4, 5, 6, 0];            // 월요일부터
+  // 순차 색 (한 색상, 적음→많음). 다크 모드는 어두운 쪽이 '적음'
+  const RAMP_LIGHT = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
+  const RAMP_DARK = ["#0e3d7e", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#cce3fd"];
+  const state = { days: 30, unit: "day" };
+  const $ = (id) => document.getElementById(id);
+  const isDark = () => getComputedStyle(document.querySelector(".viz-root")).colorScheme === "dark";
+  const css = (name) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(name).trim();
+
+  const kstDate = (daysAgo = 0) => new Date(Date.now() + KST_MS - daysAgo * DAY_MS).toISOString().slice(0, 10);
+  const fmt = (v) => (v == null ? "-" : Number.isInteger(v) ? String(v) : v.toFixed(1));
+  const minutesText = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60 ? (m % 60) + "분" : ""}` : `${m}분`).trim();
+
+  async function stats(unit, from, to) {
+    const r = await fetch(`stats.json?unit=${unit}&from=${from}&to=${to}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    return (await r.json()).rows || [];
+  }
+  /** 여러 줄의 평균을 데이터가 있던 시간으로 가중해서 합침 */
+  function combine(rows) {
+    const mins = rows.reduce((s, r) => s + (r.minutes || 0), 0);
+    if (!mins) return null;
+    return {
+      avg: rows.reduce((s, r) => s + r.avg * (r.minutes || 0), 0) / mins,
+      max: Math.max(...rows.map((r) => r.max ?? 0)),
+      minutes: mins,
+    };
+  }
+
+  // ---------- 툴팁 ----------
+  const tip = $("tip");
+  function showTip(e, html) {
+    tip.innerHTML = html; tip.style.display = "block";
+    const pad = 12, w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = e.clientX + pad, y = e.clientY - h - pad;
+    if (x + w > innerWidth - 4) x = e.clientX - w - pad;
+    if (y < 4) y = e.clientY + pad;
+    tip.style.left = Math.max(4, x) + "px"; tip.style.top = y + "px";
+  }
+  const hideTip = () => { tip.style.display = "none"; };
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest("[data-hit]")) hideTip(); });
+
+  const svgEl = (tag, attrs = {}) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  };
+  /** 위쪽만 둥근 막대 (아래는 기준선에 붙음) */
+  function barPath(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h);
+    return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+  }
+  function emptyMsg(el, msg = "아직 이 기간의 기록이 없습니다") {
+    el.innerHTML = `<div class="empty-msg">${msg}</div>`;
+  }
+
+  // ---------- 막대 그래프 (한 계열) ----------
+  function barChart(el, rows, { label, tipHtml, title }) {
+    if (!rows.length) return emptyMsg(el);
+    const W = Math.max(280, el.clientWidth), H = 220, m = { l: 30, r: 8, t: 18, b: 26 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    // 눈금은 사람 수라 정수로 (1·2·5·10… 간격, 눈금 5개 이하)
+    const raw = Math.max(...rows.map((r) => r.avg), 1);
+    const step = [1, 2, 5, 10, 20, 50, 100].find((s) => raw / s <= 5);
+    const ymax = Math.ceil(raw / step) * step;
+    const y = (v) => m.t + ph - (v / ymax) * ph;
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": title });
+    // 가로 눈금 (옅게)
+    for (let i = 0; i <= ymax / step; i++) {
+      const v = step * i, yy = y(v);
+      svg.append(svgEl("line", { x1: m.l, x2: W - m.r, y1: yy, y2: yy, stroke: i ? css("--grid") : css("--axis"), "stroke-width": 1 }));
+      const t = svgEl("text", { x: m.l - 6, y: yy + 4, "text-anchor": "end" }); t.textContent = v; svg.append(t);
+    }
+    const band = pw / rows.length, bw = Math.max(1, Math.min(48, band - 2));
+    const every = Math.ceil(rows.length / Math.max(1, Math.floor(pw / 44)));
+    const peak = rows.reduce((a, b) => (b.avg > a.avg ? b : a));
+    rows.forEach((r, i) => {
+      const x = m.l + i * band + (band - bw) / 2, top = y(r.avg);
+      const bar = svgEl("path", { d: barPath(x, top, bw, m.t + ph - top, 4), fill: css("--series-1") });
+      svg.append(bar);
+      if (r === peak && rows.length > 1) {   // 가장 높은 막대에만 값 표시
+        const t = svgEl("text", { x: x + bw / 2, y: top - 5, "text-anchor": "middle", class: "peak" }); t.textContent = fmt(r.avg); svg.append(t);
+      }
+      if (i % every === 0) {
+        const t = svgEl("text", { x: m.l + i * band + band / 2, y: H - 8, "text-anchor": "middle" }); t.textContent = label(r); svg.append(t);
+      }
+      // 막대보다 넓은 감지 영역
+      const hit = svgEl("rect", { x: m.l + i * band, y: m.t, width: band, height: ph, fill: "transparent", "data-hit": 1 });
+      const on = (e) => { bar.setAttribute("fill", css("--series-1-hover")); showTip(e, tipHtml(r)); };
+      hit.addEventListener("pointermove", on); hit.addEventListener("pointerdown", on);
+      hit.addEventListener("pointerleave", () => { bar.setAttribute("fill", css("--series-1")); hideTip(); });
+      svg.append(hit);
+    });
+    el.replaceChildren(svg);
+  }
+
+  /** 시간(0~23) 목록을, 기록 없는 가장 긴 구간 다음부터 시작하도록 돌린다. 예: [0,9..23] → [9..23,0] */
+  function hourOrder(hours) {
+    const hs = [...new Set(hours)].sort((a, b) => a - b);
+    if (!hs.length) return [];
+    let start = hs[0], gap = -1;
+    hs.forEach((h, i) => {
+      const next = hs[(i + 1) % hs.length], g = (next - h + 24) % 24 || 24;
+      if (g > gap) { gap = g; start = next; }
+    });
+    const span = (hs.length === 1) ? 1 : 24 - gap + 1;
+    return Array.from({ length: span }, (_, i) => (start + i) % 24);
+  }
+
+  // ---------- 요일 × 시간 히트맵 ----------
+  function heatmap(el, rows) {
+    const legend = $("heat-legend");
+    if (!rows.length) { legend.innerHTML = ""; return emptyMsg(el); }
+    const map = new Map(rows.map((r) => [r.key, r]));
+    const hours = rows.map((r) => +r.key.split(" ")[1]);
+    const cols = hourOrder(hours);
+    const ramp = isDark() ? RAMP_DARK : RAMP_LIGHT;
+    const vmax = Math.max(...rows.map((r) => r.avg), 1);
+    const color = (v) => ramp[Math.min(ramp.length - 1, Math.round((v / vmax) * (ramp.length - 1)))];
+    const box = el.parentElement.clientWidth, l = 28, t = 4, b = 22;
+    const cw = Math.max(26, Math.min(56, Math.floor((box - l) / cols.length))), ch = 28;
+    const W = l + cw * cols.length, H = t + ch * 7 + b;
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "요일과 시간대별 평균 인원" });
+    WD_ORDER.forEach((wd, ri) => {
+      const ty = svgEl("text", { x: l - 8, y: t + ri * ch + ch / 2 + 4, "text-anchor": "end" }); ty.textContent = WD[wd]; svg.append(ty);
+      cols.forEach((h, ci) => {
+        const r = map.get(`${wd} ${String(h).padStart(2, "0")}`);
+        const cell = svgEl("rect", { x: l + ci * cw + 1, y: t + ri * ch + 1, width: cw - 2, height: ch - 2, rx: 4,
+          fill: r ? color(r.avg) : css("--empty"), "data-hit": 1 });
+        const html = r
+          ? `<span class="muted">${WD[wd]}요일 ${h}시대</span><br><b>평균 ${fmt(r.avg)}명</b> · 최대 ${r.max}명<br><span class="muted">기록 ${minutesText(r.minutes)}</span>`
+          : `<span class="muted">${WD[wd]}요일 ${h}시대</span><br>기록 없음`;
+        cell.addEventListener("pointermove", (e) => showTip(e, html));
+        cell.addEventListener("pointerdown", (e) => showTip(e, html));
+        cell.addEventListener("pointerleave", hideTip);
+        svg.append(cell);
+      });
+    });
+    const every = cw < 34 ? 2 : 1;
+    cols.forEach((h, ci) => {
+      if (ci % every) return;
+      const tx = svgEl("text", { x: l + ci * cw + cw / 2, y: H - 6, "text-anchor": "middle" }); tx.textContent = h; svg.append(tx);
+    });
+    el.replaceChildren(svg);
+    legend.innerHTML = `<span>0명</span><span class="ramp">${ramp.map((c) => `<i style="background:${c}"></i>`).join("")}</span>`
+      + `<span>${fmt(vmax)}명</span><span style="margin-left:12px" class="sw" title="기록 없음"></span><span>기록 없음</span>`;
+    legend.querySelector(".sw").style.background = css("--empty");
+  }
+
+  // ---------- 단위별 이름 ----------
+  const unitLabel = {
+    day: (k) => `${+k.slice(5, 7)}/${+k.slice(8)}`,
+    week: (k) => `${+k.slice(5, 7)}/${+k.slice(8)}~`,
+    month: (k) => `${k.slice(2, 4)}.${k.slice(5)}`,
+    quarter: (k) => `${k.slice(2, 4)}년 ${k.slice(-1)}분기`,
+    half: (k) => `${k.slice(2, 4)}년 ${k.endsWith("1") ? "상" : "하"}반기`,
+    year: (k) => `${k}년`,
+  };
+  const unitLong = {
+    day: (k) => `${k} (${WD[new Date(k + "T12:00:00+09:00").getUTCDay()]})`,
+    week: (k) => `${k} 주 (월요일 시작)`,
+    month: (k) => `${k.slice(0, 4)}년 ${+k.slice(5)}월`,
+    quarter: (k) => `${k.slice(0, 4)}년 ${k.slice(-1)}분기`,
+    half: (k) => `${k.slice(0, 4)}년 ${k.endsWith("1") ? "상" : "하"}반기`,
+    year: (k) => `${k}년`,
+  };
+
+  // ---------- 그리기 ----------
+  let cache = {};
+  function draw() {
+    const { wh = [], hod = [], trend = [] } = cache;
+    heatmap($("c-heat"), wh);
+    const order = hourOrder(hod.map((r) => +r.key));
+    const hodSorted = [...hod].sort((a, b) => order.indexOf(+a.key) - order.indexOf(+b.key));
+    barChart($("c-hour"), hodSorted, {
+      title: "시간대별 평균 인원",
+      label: (r) => `${+r.key}시`,
+      tipHtml: (r) => `<span class="muted">${+r.key}시대</span><br><b>평균 ${fmt(r.avg)}명</b> · 최대 ${r.max}명<br><span class="muted">기록 ${minutesText(r.minutes)}</span>`,
+    });
+    barChart($("c-trend"), trend, {
+      title: "기간별 평균 인원",
+      label: (r) => unitLabel[state.unit](r.key),
+      tipHtml: (r) => `<span class="muted">${unitLong[state.unit](r.key)}</span><br><b>평균 ${fmt(r.avg)}명</b> · 최대 ${r.max}명<br><span class="muted">기록 ${minutesText(r.minutes)}</span>`,
+    });
+    $("trend-table").innerHTML = trend.length
+      ? `<table><thead><tr><th>기간</th><th>평균</th><th>최대</th><th>기록 시간</th></tr></thead><tbody>${
+          trend.map((r) => `<tr><td>${unitLong[state.unit](r.key)}</td><td>${fmt(r.avg)}명</td><td>${r.max}명</td><td>${minutesText(r.minutes)}</td></tr>`).join("")
+        }</tbody></table>`
+      : `<p>기록 없음</p>`;
+  }
+
+  async function loadStats() {
+    const to = kstDate(0), from = state.days ? kstDate(state.days - 1) : "2020-01-01";
+    try {
+      const [wh, hod, trend, today] = await Promise.all([
+        stats("weekday_hour", from, to), stats("hour_of_day", from, to), stats(state.unit, from, to), stats("day", to, to),
+      ]);
+      cache = { wh, hod, trend };
+      const t = today[0], p = combine(trend);
+      $("t-today-avg").innerHTML = t ? `${fmt(t.avg)}<small>명</small>` : "-";
+      $("t-today-max").innerHTML = t ? `${t.max}<small>명</small>` : "-";
+      $("t-today-sub").textContent = t ? `기록 ${minutesText(t.minutes)}` : "오늘 기록 없음";
+      $("t-period-label").textContent = state.days ? `최근 ${state.days}일 평균` : "전체 평균";
+      $("t-period-avg").innerHTML = p ? `${fmt(p.avg)}<small>명</small>` : "-";
+      $("t-period-sub").textContent = p ? `최대 ${p.max}명 · 기록 ${minutesText(p.minutes)}` : "기록 없음";
+      draw();
+    } catch (e) {
+      for (const id of ["c-heat", "c-hour", "c-trend"]) emptyMsg($(id), "통계를 불러올 수 없습니다");
+    }
+  }
+
+  async function loadNow() {
+    try {
+      const d = await (await fetch("count.json?t=" + Date.now(), { cache: "no-store" })).json();
+      const age = Date.now() / 1000 - d.updated;
+      const ok = d.status === "ok" && d.count !== null && age < STALE_SEC;
+      $("t-now").innerHTML = ok ? `${d.count}<small>명</small>` : "확인 불가";
+      $("t-now").style.fontSize = ok ? "" : "22px";
+      $("t-now-sub").textContent = ok ? "실시간" : d.status === "disconnected" ? "카메라 연결 확인 중" : "탁구장 PC 소식 없음";
+      $("t-dot").className = ok ? "dot" : "dot bad";
+    } catch { $("t-now-sub").textContent = "서버에 연결할 수 없음"; }
+  }
+
+  function bindSeg(id, key, cast) {
+    const seg = $(id);
+    const mark = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(cast(b.dataset.v) === state[key])));
+    seg.addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      state[key] = cast(b.dataset.v); mark(); loadStats();
+    });
+    mark();
+  }
+  bindSeg("f-days", "days", Number);
+  bindSeg("f-unit", "unit", String);
+
+  let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(draw, 150); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  loadNow(); loadStats();
+  setInterval(loadNow, 60000);   // 지금 인원은 1분마다 (무료 요청 한도 고려)
+})();
+</script>
+</body>
+</html>

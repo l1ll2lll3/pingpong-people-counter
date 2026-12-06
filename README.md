@@ -28,6 +28,7 @@
 | `person_counter.py` | 본 프로그램 (한 파일) |
 | `requirements.txt` | 필요한 Python 패키지 목록 |
 | `config.example.json` | 설정 예시. `config.json`으로 복사해서 고쳐 씀 |
+| `web/stats.html` | 통계 그래프 페이지 (Cloudflare의 `/stats`) |
 | `web/index.html` | 인원 페이지 (15초마다 갱신, 2분 넘게 갱신 없으면 "확인 불가"). 탁구장 PC와 Cloudflare가 같이 씀 |
 | `setup.bat` | Windows 설치 (가상환경 만들기, 패키지 설치, `config.json` 만들기) |
 | `run.bat` | Windows에서 창 없이 실행 |
@@ -194,6 +195,7 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 |---|---|---|
 | `POST /api/count` | 탁구장 PC만 (`Authorization: Bearer <토큰>`) | 인원 숫자 보내기 |
 | `GET /` | 누구나 | 인원 페이지 (`web/index.html`과 같음) |
+| `GET /stats` | 누구나 | 통계 그래프 페이지: 오늘 평균·최대, 요일×시간 히트맵, 시간대별·기간별 평균 (`web/stats.html`) |
 | `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
 | `GET /stats.json` | 누구나 | 기간별 평균·최대 인원 (아래 "통계") |
 | `GET /healthz` | 누구나 | 서버 상태 확인 |
@@ -255,6 +257,7 @@ npx wrangler deploy                           # 배포 → https://pingpong-coun
 | `week` | 주 (월요일 날짜) | `2026-11-30` |
 | `month` / `quarter` / `half` / `year` | 월 / 분기 / 반기 / 년 | `2026-12` / `2026-Q4` / `2026-H2` / `2026` |
 | `weekday_hour` | 요일(0=일요일) × 시간 | `6 19` (토요일 19시) |
+| `hour_of_day` / `weekday` | 기간 전체의 시간대 / 요일 | `19` / `6` |
 
 각 줄: `avg`(평균 인원), `max`(최대), `minutes`(데이터가 있던 시간, 분), `down`(카메라 끊김 보고 수).
 PC가 꺼져 있던 시간은 기록이 없으므로 평균에 0명으로 섞이지 않습니다.

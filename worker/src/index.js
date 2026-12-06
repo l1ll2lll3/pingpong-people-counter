@@ -8,11 +8,14 @@
  *
  *   POST /api/count   탁구장 PC만 (Authorization: Bearer <API_TOKEN>)
  *   GET  /            인원 페이지 (web/index.html)
+ *   GET  /stats       통계 그래프 페이지 (web/stats.html)
  *   GET  /count.json  {"count":4,"status":"ok","updated":<서버가 받은 시각>}
- *   GET  /stats.json  기간별 집계 ?unit=hour|day|week|month|quarter|half|year|weekday_hour&from=YYYY-MM-DD&to=YYYY-MM-DD
+ *   GET  /stats.json  기간별 집계 ?unit=hour|day|week|month|quarter|half|year|weekday_hour|hour_of_day|weekday
+ *                     &from=YYYY-MM-DD&to=YYYY-MM-DD
  *   GET  /healthz     상태 확인
  */
 import PAGE from "../../web/index.html";
+import STATS_PAGE from "../../web/stats.html";
 
 const SLOT_SEC = 600;          // 10분
 const MAX_BODY = 1024;
@@ -30,6 +33,8 @@ const UNITS = {
   half: `strftime('%Y', ${T}) || '-H' || ((CAST(strftime('%m', ${T}) AS INTEGER) + 5) / 6)`,
   year: `strftime('%Y', ${T})`,
   weekday_hour: `strftime('%w', ${T}) || ' ' || strftime('%H', ${T})`, // 0=일요일
+  hour_of_day: `strftime('%H', ${T})`,                                  // 기간 전체의 시간대별
+  weekday: `strftime('%w', ${T})`,                                      // 기간 전체의 요일별
 };
 
 function json(data, status = 200) {
@@ -148,6 +153,8 @@ export default {
       if (m !== "GET" && m !== "HEAD") return text("method not allowed", 405);
       if (pathname === "/" || pathname === "/index.html")
         return new Response(PAGE, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+      if (pathname === "/stats" || pathname === "/stats.html")
+        return new Response(STATS_PAGE, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
       if (pathname === "/count.json") return await current(env);
       if (pathname === "/stats.json") return await stats(url, env);
       if (pathname === "/healthz") return text("ok", 200);
