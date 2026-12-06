@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>홍제미탁구장 현재 인원</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="탁구장 인원">
 <!--OG-->
 <script>
   // 색 모드(?theme=light|dark로 고정 가능)와 회원용/관계자용 구분
@@ -464,7 +472,11 @@
   }
 
   // ---------- 불러오기 ----------
-  async function loadNow() { try { renderNow(await get("/now.json")); } catch { $("pill-text").textContent = "서버에 연결할 수 없음"; } }
+  // 받아 오지 못하면 전에 받은 숫자를 남겨 두지 않고 "확인 못함"으로 바꾼다
+  async function loadNow() {
+    try { renderNow(await get("/now.json")); }
+    catch { renderNow({ ok: false, state: "확인 못함", line: "인터넷 또는 서버에 연결되지 않아 지금 인원을 확인할 수 없습니다.", details: [] }); }
+  }
   async function loadTrend() {
     const U = UNIT[unit];
     try { cache.trend = await stats(unit, U.days ? kstDate(U.days - 1) : "2020-01-01", kstDate(0)); renderTrend(cache.trend); }
@@ -501,6 +513,9 @@
   if (ADMIN) $("admin-links").innerHTML = ` · <a href="/">회원용 화면</a> · <a href="/card">숫자 카드</a>`;
   loadNow(); loadStats(); if (ADMIN) loadTrend();
   setInterval(loadNow, 30000);                                              // 지금 인원: 30초마다
+  // 홈 화면 앱을 다시 열면 (백그라운드에서 멈춰 있던 동안의) 옛 숫자 대신 바로 새로 받는다
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadNow(); loadStats(); } });
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   setInterval(() => { loadStats(); if (ADMIN) loadTrend(); }, 300000);      // 그래프: 5분마다 (무료 요청 한도)
 })();
 </script>

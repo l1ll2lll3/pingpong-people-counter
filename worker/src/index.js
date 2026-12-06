@@ -21,6 +21,34 @@
  */
 import PAGE from "../../web/index.html";
 import DASHBOARD from "../../web/dashboard.html";
+import ICON_192 from "../../web/icons/icon-192.png";
+import ICON_512 from "../../web/icons/icon-512.png";
+import ICON_MASK from "../../web/icons/maskable-512.png";
+import ICON_APPLE from "../../web/icons/apple-touch-icon.png";
+
+// ---------- 홈 화면 앱(PWA) ----------
+const ICONS = { "/icons/icon-192.png": ICON_192, "/icons/icon-512.png": ICON_512,
+  "/icons/maskable-512.png": ICON_MASK, "/icons/apple-touch-icon.png": ICON_APPLE, "/apple-touch-icon.png": ICON_APPLE };
+const manifest = (place) => JSON.stringify({
+  name: `${place} 현재 인원`, short_name: "탁구장 인원", lang: "ko", start_url: "/", scope: "/", display: "standalone",
+  background_color: "#f7f7f7", theme_color: "#2f86eb",
+  icons: [
+    { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    { src: "/icons/maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
+});
+// 서비스 워커: 아무것도 저장하지 않는다 (옛 숫자를 보여 주지 않게). 인터넷이 끊기면 그렇다고만 알린다.
+const SW = `self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (e) => {
+  if (e.request.mode !== "navigate") return;
+  e.respondWith(fetch(e.request).catch(() => new Response(
+    '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>연결 안 됨</title></head>' +
+    '<body style="font-family:system-ui,sans-serif;padding:32px;line-height:1.6"><h2>인터넷에 연결되어 있지 않습니다</h2>' +
+    '<p>지금 인원을 확인할 수 없습니다. 연결되면 다시 열어 주세요.</p><button onclick="location.reload()">다시 시도</button></body></html>',
+    { headers: { "Content-Type": "text/html; charset=utf-8" } })));
+});`;
 
 const SLOT_SEC = 600;          // 10분
 const MAX_BODY = 1024;
@@ -334,6 +362,12 @@ export default {
       if (m !== "GET" && m !== "HEAD") return text("method not allowed", 405);
       if (pathname === "/") return await dashboard(env);
       if (pathname === "/now") return await sentencePage(env);
+      if (pathname === "/manifest.webmanifest")
+        return new Response(manifest(env.PLACE_NAME || "탁구장"), { headers: { "Content-Type": "application/manifest+json; charset=utf-8", "Cache-Control": "max-age=3600" } });
+      if (pathname === "/sw.js")
+        return new Response(SW, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" } });
+      if (ICONS[pathname])
+        return new Response(ICONS[pathname], { headers: { "Content-Type": "image/png", "Cache-Control": "max-age=86400" } });
       if (pathname === "/now.txt") return await sentenceText(env);
       if (pathname === "/card" || pathname === "/index.html")
         return new Response(PAGE, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
