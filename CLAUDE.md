@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 원본 명세는 `탁구장 인원 세기 – Claude Code 작업 문서.html`(claude.ai 문서를 저장한 파일)이다. 실제 본문은 `…_files/lfile-frame.*.html` 안에 있다. 요구사항, 초기 코드, 검증 체크리스트, 보안 주의사항이 모두 여기에 있으니, 판단이 애매하면 이 문서를 기준으로 한다.
 
-현재 상태 (2026-12-05):
+현재 상태 (2026-12-06 저녁 기준):
 - 녹화기는 로그인이 필요하다. 아이디와 비밀번호는 사용자가 `config.json`에 넣어 두었다(내용을 출력하지 말 것). 실제 RTSP 연결과 인원 세기는 동작을 확인했다.
 - 스트림은 H.265, 1920x1080이다. 30fps로 보고되지만 실제로는 약 10fps다. Mac(M1)에서 디코딩은 1코어의 약 15%를 쓴다.
 - 서브스트림은 찾지 못했다. `live_04_sub`, `live_04s`, `live_05`~`08` 등은 모두 `404 Stream Not Found`였다. 녹화기에는 외부에서 접속할 수 있는 웹 설정 페이지가 없다.
@@ -22,7 +22,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Worker의 `/`는 사람이 읽는 문장 페이지다(사용자 요청: "현재(시각) 홍제미탁구장엔 대략 N명의 회원이 있습니다."). 30초마다 새로고침하고 "약 N초 전에 받은 숫자(최대 약 45초 전)"를 표시한다. 서버에서 문장을 만들어 넣으므로 자바스크립트 없이도, 메신저 미리보기(og:description)에도 보인다. 이름은 wrangler.toml의 `PLACE_NAME`. `/now.txt`는 같은 문장 글자만, 숫자 카드는 `/card`.
 - 상태 구분: PC는 정상 종료(창 닫기·Ctrl+C·SIGTERM/SIGBREAK) 때 `stopped`를 보낸다(`Poster.send_now`, 최대 3초). D1 `latest`에는 `since`(상태 시작 시각), `last_ok_count`/`last_ok_at`(마지막으로 센 값)이 있다(schema.sql 끝의 ALTER, 운영 DB에는 2026-12-06 적용). 문장 페이지는 확인할 수 없을 때도 마지막으로 센 인원과 경과 시간을 보여 주고, 소식이 없으면 지난 4주 같은 요일·시간대 기록과 비교한다. 시험할 때 `&`로 띄운 프로세스는 SIGINT를 무시하므로 SIGTERM으로 끈다.
 - 통계 페이지는 `web/stats.html`(Worker의 `/stats`)이다. 바깥 라이브러리 없이 SVG로 그리고, 색은 한 가지 파랑(막대)과 같은 파랑의 순차 단계(히트맵)만 쓴다. `?theme=light|dark`로 색 모드를 고정해 볼 수 있다. 시간 축은 기록이 없는 새벽을 맨 뒤로 돌려 영업 시간이 이어지게 한다.
-- 아직 안 한 것: Windows 실제 설치와 CPU 측정, 홈페이지에 붙이기(링크·iframe·스크립트 중 선택).
+- GitHub 비공개 저장소 `l1ll2lll3/pingpong-people-counter`(main)에 올려 두었다. 커밋 전에 비밀번호·토큰·녹화기 IP가 스테이징된 파일에 없는지 검사한다. 녹화기 IP가 기록에 남지 않게 저장소를 한 번 새로 만든 적이 있다(사용자 요청).
+- 지금 탁구장 PC에는 아직 설치하지 않았다. 이 Mac에서 프로그램을 켤 때만 Cloudflare로 숫자가 간다. D1의 `slots`에는 2026-12-06 17~18시대 시험 기록이 조금 있다(운영 전에 지울지 사용자에게 물어볼 것).
+- 아직 안 한 것: Windows 실제 설치와 CPU 측정, 홈페이지에 붙이기(링크·iframe·스크립트 중 선택), 재연결·장시간 메모리 테스트(보류).
 
 ## 환경
 
@@ -37,11 +39,16 @@ uv venv --python 3.12 .venv && VIRTUAL_ENV=.venv uv pip install -r requirements.
 .venv/bin/python person_counter.py          # config.json의 rtsp_url 필요. 콘솔에 "연결됨", "순간 N명 / 현재 인원 N명" 출력
 .venv/bin/python person_counter.py --show   # 영상 창: 녹색 상자·시각·인원 (q로 종료, Windows는 show.bat)
 .venv/bin/python person_counter.py --quiet  # 매초 출력 끔 (자동 실행용)
+
+# 받는 서버 (worker 폴더, Cloudflare 로그인은 사용자가 터미널 앱에서 `npx wrangler login`)
+cd worker && npx wrangler deploy              # 배포
+npx wrangler dev --port 8787                  # 이 Mac 시험 (.dev.vars의 API_TOKEN=test-token, 로컬 D1)
+npx wrangler d1 execute pingpong-count --remote --command "SELECT * FROM latest"
 ```
 
 테스트 스위트는 없다. 검증은 실제 RTSP로 실행해서 한다. 휴대폰 페이지는 `curl localhost:8080/count.json`으로 확인한다. Windows 쪽은 `setup.bat`(설치), `run.bat`(실행), `install_task.ps1`(작업 스케줄러 등록, 관리자 PowerShell)을 쓴다.
 
-첫 실행 때 ultralytics가 `yolo11n.pt`를 자동으로 내려받는다. 연결이 안 되면 같은 주소를 VLC에서 먼저 열어 본다. OpenCV가 RTSP를 못 열면 `opencv-python-headless`로 바꾸거나 버전을 조정한다.
+첫 실행 때 ultralytics가 `yolo11m.pt`를 자동으로 내려받는다. 연결이 안 되면 같은 주소를 VLC에서 먼저 열어 본다. OpenCV가 RTSP를 못 열면 `opencv-python-headless`로 바꾸거나 버전을 조정한다.
 
 ## 구조 (person_counter.py)
 
@@ -52,26 +59,26 @@ uv venv --python 3.12 .venv && VIRTUAL_ENV=.venv uv pip install -r requirements.
 - 로그 두 종류: `counter`(콘솔과 `logs/`의 회전 파일)와 `counter.tick`(매초 인원 출력, 콘솔 전용, `--quiet`로 끔). RTSP 주소는 `mask_url`로 비밀번호를 가린 뒤 기록한다.
 - `State`가 `count.json`(`{"count","status","updated"}`)을 쓰고, 내장 웹서버 스레드가 같은 값을 읽는다. 웹서버는 `/`(web/index.html)와 `/count.json`만 내보낸다. `web/index.html`은 Cloudflare Worker도 같이 쓴다. `Poster`는 별도 스레드로 POST를 보내서 분석 루프를 막지 않는다.
 - 영상 받기는 `FrameReader` 스레드가 맡는다. 여기서 `grab()`을 쉬지 않고 불러 녹화기 연결과 재연결(열기 실패 시 10초, 끊긴 뒤 5초)을 관리한다. `grab()`이 30회 연속 실패하거나 15초 동안 성공이 없으면 끊긴 것으로 본다. 분석 루프는 `interval`마다 `reader.get()`으로 최신 프레임 한 장을 요청하고, 이때만 `retrieve()`(이미지 변환)를 한다.
-- 분석은 `count_loop` 스레드에서 한다. `--show`이면 메인 스레드가 `show_window`로 영상 창을 그린다(macOS는 창을 메인 스레드에서만 그릴 수 있다). 이때 `FrameReader(keep_latest=True)`가 모든 장면을 이미지로 바꿔 `latest()`로 내준다. 녹색 상자는 마지막 분석 결과이고, 한글은 PIL로 위쪽 띠에만 그린다(글꼴은 `FONT_CANDIDATES`: Windows 맑은 고딕, Mac 애플 SD 고딕). 창 제목은 Windows에서 깨지지 않게 영어로 둔다. 분석 스레드가 예외로 죽으면 `os._exit(1)`로 끝내서 작업 스케줄러가 다시 시작하게 한다. 포트 8080이 이미 쓰이고 있으면 휴대폰 페이지 없이 계속 센다.
+- 분석은 `count_loop` 스레드에서 한다. `--show`이면 메인 스레드가 `show_window`로 영상 창을 그린다(macOS는 창을 메인 스레드에서만 그릴 수 있다). 이때 `FrameReader(keep_latest=True)`가 모든 장면을 이미지로 바꿔 `latest()`로 내준다. 녹색 상자는 마지막 분석 결과이고, 한글은 PIL로 영상 위에 검은 테두리 글자로 쓴다(불투명 띠로 덮으면 화면 맨 위의 사람이 가려진다는 사용자 지적). 영상은 1280×720 안으로 줄여 창에서 잘리지 않게 한다(글꼴은 `FONT_CANDIDATES`: Windows 맑은 고딕, Mac 애플 SD 고딕). 창 제목은 Windows에서 깨지지 않게 영어로 둔다. 분석 스레드가 예외로 죽으면 `os._exit(1)`로 끝내서 작업 스케줄러가 다시 시작하게 한다. 포트 8080이 이미 쓰이고 있으면 휴대폰 페이지 없이 계속 센다.
 - **받기와 분석을 합치지 말 것.** 분석하는 동안 `grab()`을 멈추면 녹화기가 연결을 끊는다(2026-12-06 실측: 한 장에 2~3초 걸리는 분석이면 2장 뒤 끊김, 분리한 뒤에는 60초 동안 끊김 0회).
 - 추론: `model.predict(classes=[0])`로 사람만 검출하고, 최근 `SMOOTH_N`회 값의 중앙값을 현재 인원으로 쓴다.
 - 출력: `count.json`을 임시 파일에 쓴 뒤 `os.replace`로 원자적으로 교체한다. 끊기면 `status: "disconnected"`, `count: null`로 쓰고, 그때는 POST 주기를 기다리지 않고 바로 보낸다.
 - Windows 파일 인코딩: `.bat`은 ASCII + CRLF로 둔다(한글은 깨짐). `.ps1`은 UTF-8 **BOM** + CRLF로 둔다(PowerShell 5.1은 BOM이 없으면 cp949로 읽음).
 
-정확도 조정 순서: `CONF` → `IMGSZ`(960) → `MODEL`(`yolo11s.pt`). 무엇을 왜 바꿨는지 설명한다.
+PC가 버거우면 `interval`을 늘리고 → `imgsz` 960 → `model` `yolo11s.pt` 순서로 낮춘다. 무엇을 왜 바꿨는지 설명한다.
 
 ## 남은 작업 (문서 4장 순서)
 
-1. 가상환경을 만들고 실제 RTSP로 실행해 검증하고, 오류를 고친다.
-2. `--show`로 여러 장면을 보며 정확도를 점검하고 조정한다.
-3. CPU 사용률과 프레임당 처리 시간을 측정해 보고한다.
-4. 장시간 안정성을 점검한다: 끊긴 뒤 재연결, 메모리 증가 여부.
-5. (a) 부팅 시 자동 실행 등록(Windows 작업 스케줄러), (b) `count.json`을 읽어 보여주는 휴대폰 대응 웹페이지를 만든다.
-6. Windows 설치 절차(Python 설치, 가상환경, 작업 스케줄러 등록)를 README로 정리한다.
+1. ~~실제 RTSP로 실행해 검증~~ (완료)
+2. ~~`--show`로 정확도 점검·조정~~ (완료, yolo11m + 원본 크기 + 중앙값)
+3. CPU 사용률과 프레임당 처리 시간 측정: Mac은 완료(한 장 약 1초). **Windows 탁구장 PC에서 측정 필요**
+4. 장시간 안정성(끊긴 뒤 재연결, 메모리): **보류(사용자 요청)**
+5. ~~자동 실행 등록, 휴대폰 페이지~~ (완료. 인터넷용은 Cloudflare Worker)
+6. ~~Windows 설치 절차 README~~ (완료)
 
 ## 제약 조건
 
 - 영상과 프레임은 저장하지 않고 인원 숫자만 사용한다. 출입 누적 집계는 하지 않는다.
-- 비밀번호, API 토큰, RTSP 인증 정보는 코드에 직접 쓰지 않고 환경변수나 설정 파일로 분리한다. 현재 코드의 `API_URL`/`API_TOKEN` 상수는 이 방식으로 옮겨야 한다.
-- 홈페이지 연동은 탁구장 PC에 외부 접속용 포트를 열지 않고, PC가 숫자만 서버로 보내는(push) 방식으로 한다. 전송은 10~30초에 한 번이면 충분하다. 표시하는 쪽은 마지막 갱신이 2분 넘게 없으면 "확인 불가"로 보여 준다. 받는 쪽 구현은 홈페이지 종류(워드프레스, 직접 만든 서버, 외부 서비스)에 따라 달라지며, 아직 정해지지 않았다.
+- 비밀번호, API 토큰, RTSP 인증 정보, 녹화기 IP는 코드·문서·저장소에 쓰지 않고 `config.json`이나 환경변수, Worker secret에만 둔다. `config.json` 내용은 출력하지 않는다.
+- 홈페이지 연동은 탁구장 PC에 외부 접속용 포트를 열지 않고, PC가 숫자만 서버로 보내는(push) 방식으로 한다. 전송은 10~30초에 한 번이면 충분하다. 표시하는 쪽은 마지막 갱신이 2분 넘게 없으면 "확인 불가"로 보여 준다. 받는 쪽은 Cloudflare Workers + D1로 구현했다(위 '현재 상태' 참고). 홈페이지에 어떻게 붙일지는 아직 정하지 않았다.
 - 녹화기는 자동 할당 공인 IP라 주소가 바뀔 수 있다. 그러니 RTSP 주소는 쉽게 바꿀 수 있는 설정값으로 둔다.
