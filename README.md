@@ -194,7 +194,9 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | 주소 | 누가 | 내용 |
 |---|---|---|
 | `POST /api/count` | 탁구장 PC만 (`Authorization: Bearer <토큰>`) | 인원 숫자 보내기 |
-| `GET /` | 누구나 | 인원 페이지 (`web/index.html`과 같음) |
+| `GET /` | 누구나 | **문장 페이지**: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." 1분마다 새로고침. 메신저로 공유하면 미리보기에도 이 문장이 나옴 |
+| `GET /now.txt` | 누구나 | 같은 문장, 글자만 |
+| `GET /card` | 누구나 | 숫자 카드 페이지 (`web/index.html`과 같음) |
 | `GET /stats` | 누구나 | 통계 그래프 페이지: 오늘 평균·최대, 요일×시간 히트맵, 시간대별·기간별 평균 (`web/stats.html`) |
 | `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
 | `GET /stats.json` | 누구나 | 기간별 평균·최대 인원 (아래 "통계") |
@@ -202,6 +204,7 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 - 갱신 시각은 서버가 받은 시각으로 기록합니다. 2분 넘게 소식이 없으면 페이지에 "확인 불가"로 나옵니다.
 - 토큰이 틀리면 거절하고(401), 인원이 0~200 정수가 아니거나 형식이 틀린 값도 거절합니다(400).
+- 문장의 탁구장 이름은 `worker/wrangler.toml`의 `PLACE_NAME`입니다. 2분 넘게 소식이 없으면 "지금은 … 인원을 확인할 수 없습니다"와 마지막 확인 시각을 보여 줍니다.
 - 코드는 `worker/src/index.js`, 표 구조는 `worker/schema.sql`, 설정은 `worker/wrangler.toml`입니다.
 
 ### 무료 한도 (Cloudflare Workers Free)
@@ -266,7 +269,7 @@ PC가 꺼져 있던 시간은 기록이 없으므로 평균에 0명으로 섞이
 
 ### 홈페이지에 보여 주기
 
-1. **링크**: "지금 탁구장 인원 보기" 버튼으로 Worker 주소를 엽니다.
+1. **링크**: "지금 탁구장 인원 보기" 버튼으로 `https://pingpong-count.hongjeme.workers.dev`를 엽니다 (문장 페이지).
 2. **끼워 넣기**: `<iframe src="https://pingpong-count.<계정>.workers.dev" width="360" height="260" style="border:0"></iframe>`
 3. **숫자만**: 홈페이지 스크립트에서 `fetch(".../count.json")`으로 읽어 원하는 모양으로 표시합니다. `updated`가 2분보다 오래됐으면 "확인 불가"로 보여 줍니다.
 

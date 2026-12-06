@@ -7,7 +7,9 @@
  * 에 저장하고, 인원 페이지와 숫자를 내보낸다. 영상이나 화면은 받지 않는다.
  *
  *   POST /api/count   탁구장 PC만 (Authorization: Bearer <API_TOKEN>)
- *   GET  /            인원 페이지 (web/index.html)
+ *   GET  /            문장 페이지: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." (1분마다 새로고침)
+ *   GET  /now.txt     같은 문장, 글자만
+ *   GET  /card        숫자 카드 페이지 (web/index.html)
  *   GET  /stats       통계 그래프 페이지 (web/stats.html)
  *   GET  /count.json  {"count":4,"status":"ok","updated":<서버가 받은 시각>}
  *   GET  /stats.json  기간별 집계 ?unit=hour|day|week|month|quarter|half|year|weekday_hour|hour_of_day|weekday
@@ -117,6 +119,79 @@ async function current(env) {
   return json(row || { count: null, status: "nodata", updated: 0 });
 }
 
+// ---------- 사람이 읽는 문장 ----------
+const STALE_SEC = 120;   // 2분 넘게 소식이 없으면 "확인할 수 없음"
+
+/** UTC 초 → 한국 시각 글자. 오늘이면 "17:45", 아니면 "12월 5일 17:45" */
+function kstTime(sec) {
+  const d = new Date(sec * 1000 + 9 * 3600e3), today = new Date(Date.now() + 9 * 3600e3);
+  const hm = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  const sameDay = d.toISOString().slice(0, 10) === today.toISOString().slice(0, 10);
+  return sameDay ? hm : `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${hm}`;
+}
+
+/** 지금 인원을 한 문장으로. { ok, line, sub } */
+async function sentence(env) {
+  const place = env.PLACE_NAME || "탁구장";
+  const row = await env.DB.prepare("SELECT count, status, updated FROM latest WHERE id = 1").first();
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!row) return { ok: false, line: `${place} 인원 정보가 아직 없습니다.`, sub: "" };
+  const fresh = row.status === "ok" && row.count !== null && nowSec - row.updated < STALE_SEC;
+  if (fresh) {
+    const t = kstTime(row.updated);
+    const line = row.count === 0
+      ? `현재(${t}) ${place}엔 회원이 없는 것으로 보입니다.`
+      : `현재(${t}) ${place}엔 대략 ${row.count}명의 회원이 있습니다.`;
+    return { ok: true, line, sub: "카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있습니다." };
+  }
+  const why = row.status === "disconnected" ? "카메라 연결이 끊겨" : "탁구장 PC가 꺼져 있거나 인터넷이 끊겨";
+  return { ok: false, line: `지금은 ${place} 인원을 확인할 수 없습니다.`, sub: `${why} 확인할 수 없습니다. (마지막 확인: ${kstTime(row.updated)})` };
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+async function sentencePage(env) {
+  const s = await sentence(env), place = esc(env.PLACE_NAME || "탁구장");
+  const html = `<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="60">
+<title>${place} 현재 인원</title>
+<meta property="og:title" content="${place} 현재 인원">
+<meta property="og:description" content="${esc(s.line)}">
+<meta name="description" content="${esc(s.line)}">
+<style>
+  :root { color-scheme: light dark; --bg:#f9f9f9; --fg:#191919; --sub:#666; --link:#2370cd; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --fg:#eef1f4; --sub:#9aa3ad; --link:#84b9f3; } }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--fg);
+         font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; padding:24px; box-sizing:border-box; }
+  main { max-width:640px; }
+  p.line { font-size:clamp(22px, 5.5vw, 34px); line-height:1.5; font-weight:600; margin:0 0 16px; word-break:keep-all; }
+  p.sub { font-size:15px; color:var(--sub); line-height:1.6; margin:0 0 28px; word-break:keep-all; }
+  nav { font-size:14px; display:flex; gap:18px; }
+  a { color:var(--link); text-decoration:none; }
+</style>
+</head>
+<body>
+<main>
+  <p class="line">${esc(s.line)}</p>
+  <p class="sub">${esc(s.sub)}</p>
+  <nav><a href="/stats">요일·시간대 통계 보기</a><a href="/card">숫자로 크게 보기</a></nav>
+</main>
+</body>
+</html>`;
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+async function sentenceText(env) {
+  const s = await sentence(env);
+  return new Response(s.line + "\n", {
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
+  });
+}
+
 /** 'YYYY-MM-DD'(한국 날짜) → 그날 0시의 UTC 초 */
 function kstDay(s) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s || "")) return null;
@@ -151,7 +226,9 @@ export default {
     try {
       if (m === "POST" && pathname === "/api/count") return await receive(request, env);
       if (m !== "GET" && m !== "HEAD") return text("method not allowed", 405);
-      if (pathname === "/" || pathname === "/index.html")
+      if (pathname === "/") return await sentencePage(env);
+      if (pathname === "/now.txt") return await sentenceText(env);
+      if (pathname === "/card" || pathname === "/index.html")
         return new Response(PAGE, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
       if (pathname === "/stats" || pathname === "/stats.html")
         return new Response(STATS_PAGE, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });

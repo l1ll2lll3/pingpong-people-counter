@@ -19,3 +19,6 @@ database_id = "da843dbe-9ebd-4451-9f82-d858535d8d44"
 
 workers_dev = true
 preview_urls = false   # 미리보기 주소는 쓰지 않음
+
+[vars]
+PLACE_NAME = "홍제미탁구장"   # 문장 페이지에 쓰는 이름
