@@ -1,0 +1,7 @@
+# 탁구장 인원 세기 - 필요한 패키지 (Python 3.12에서 확인)
+# 설치: python -m pip install -r requirements.txt
+ultralytics>=8.3      # YOLO11 사람 검출 (torch, torchvision을 함께 설치함)
+opencv-python>=4.8    # RTSP 영상 받기와 영상 창
+pillow>=10            # 영상 창의 한글 글씨
+numpy>=1.24
+psutil>=5.9           # 10분 요약 로그의 메모리 사용량

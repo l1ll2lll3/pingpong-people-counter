@@ -1,0 +1,19 @@
+# 가상환경, 캐시
+.venv/
+__pycache__/
+.DS_Store
+
+# 비밀번호가 들어 있는 설정 (예시는 config.example.json)
+config.json
+
+# 실행 중 만들어지는 파일
+count.json
+count.tmp
+logs/
+
+# 모델 파일 (처음 실행할 때 자동으로 내려받음)
+*.pt
+
+# 원본 명세 문서 (녹화기 주소 등이 들어 있어 올리지 않음)
+탁구장 인원 세기*.html
+탁구장 인원 세기*_files/

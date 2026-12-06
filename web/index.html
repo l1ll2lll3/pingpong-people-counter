@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>탁구장 현재 인원</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --sub:#6b7280; --ok:#16a34a; --warn:#d97706; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b2027; --fg:#eef1f4; --sub:#9aa3ad; --ok:#4ade80; --warn:#fbbf24; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:var(--bg); color:var(--fg); padding:16px;
+         font-family:-apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; }
+  .card { background:var(--card); border-radius:20px; padding:32px 24px; width:100%; max-width:360px;
+          text-align:center; box-shadow:0 2px 16px rgba(0,0,0,.08); }
+  h1 { font-size:18px; font-weight:600; margin:0 0 8px; color:var(--sub); }
+  .num { font-size:96px; font-weight:700; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .num small { font-size:32px; font-weight:600; margin-left:4px; }
+  .num.na { font-size:40px; color:var(--warn); padding:28px 0; }
+  .meta { margin-top:12px; font-size:14px; color:var(--sub); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px;
+         background:var(--ok); vertical-align:middle; }
+  .dot.bad { background:var(--warn); }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>탁구장 현재 인원</h1>
+  <div id="num" class="num na">불러오는 중</div>
+  <div class="meta"><span id="dot" class="dot bad"></span><span id="meta"></span></div>
+</main>
+<script>
+  // count.json 주소. 홈페이지 서버에 올릴 때는 그 서버의 주소로 바꾼다.
+  const SRC = "count.json";
+  const STALE_SEC = 120;   // 2분 넘게 갱신이 없으면 "확인 불가"
+
+  const $ = (id) => document.getElementById(id);
+
+  function ago(sec) {
+    if (sec < 60) return "방금 전";
+    if (sec < 3600) return Math.floor(sec / 60) + "분 전";
+    return Math.floor(sec / 3600) + "시간 전";
+  }
+
+  function render(d) {
+    const age = Date.now() / 1000 - d.updated;
+    const ok = d.status === "ok" && d.count !== null && age < STALE_SEC;
+    const num = $("num");
+    if (ok) {
+      num.className = "num";
+      num.innerHTML = d.count + "<small>명</small>";
+      $("meta").textContent = ago(age) + " 갱신";
+    } else {
+      num.className = "num na";
+      num.textContent = "확인 불가";
+      $("meta").textContent = d.status === "starting" ? "프로그램 시작 중" : "카메라 연결 확인 중";
+    }
+    $("dot").className = ok ? "dot" : "dot bad";
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(SRC + "?t=" + Date.now(), { cache: "no-store" });
+      render(await r.json());
+    } catch (e) {
+      render({ count: null, status: "offline", updated: 0 });
+      $("meta").textContent = "서버에 연결할 수 없음";
+    }
+  }
+
+  load();
+  setInterval(load, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "rtsp_url": "rtsp://<녹화기 IP>:<RTSP 포트>/live_04",
+  "rtsp_user": "",
+  "rtsp_password": "",
+  "model": "yolo11m.pt",
+  "conf": 0.4,
+  "imgsz": 1920,
+  "interval": 5,
+  "api_url": "",
+  "web_port": 8080
+}
