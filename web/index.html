@@ -47,6 +47,11 @@
     return Math.floor(sec / 3600) + "시간 전";
   }
 
+  function hm(sec) {
+    const d = new Date(sec * 1000);
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
   function render(d) {
     const age = Date.now() / 1000 - d.updated;
     const ok = d.status === "ok" && d.count !== null && age < STALE_SEC;
@@ -58,11 +63,15 @@
     } else {
       num.className = "num na";
       num.textContent = "확인 불가";
-      $("meta").textContent =
+      const why =
         d.status === "starting" ? "프로그램 시작 중" :
-        d.status === "disconnected" ? "카메라 연결 확인 중" :
+        d.status === "stopped" ? "탁구장 PC 프로그램 종료됨" :
+        d.status === "disconnected" && age < STALE_SEC ? "카메라 연결 끊김, 다시 연결 중" :
         d.status === "nodata" ? "탁구장 PC 소식 기다리는 중" :
-        "탁구장 PC 소식 없음 (" + ago(age) + " 마지막 갱신)";
+        "탁구장 PC 소식 없음 (" + ago(age) + "부터)";
+      // 마지막으로 센 값 (Cloudflare 서버에만 있음)
+      const last = d.last_ok_at ? " · 마지막 " + d.last_ok_count + "명 (" + hm(d.last_ok_at) + ")" : "";
+      $("meta").textContent = why + last;
     }
     $("dot").className = ok ? "dot" : "dot bad";
   }

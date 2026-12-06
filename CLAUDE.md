@@ -20,6 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Cloudflare는 Python 기본 User-Agent(`Python-urllib`)를 403(error 1010)으로 막는다. 그래서 `Poster`가 `User-Agent: PingPongPeopleCounter/1.0`을 붙인다.
 - 시작 직후 30초 동안은 프레임이 없어도 `disconnected`가 아니라 `starting`으로 둔다(재시작마다 통계에 가짜 끊김이 쌓이지 않게).
 - Worker의 `/`는 사람이 읽는 문장 페이지다(사용자 요청: "현재(시각) 홍제미탁구장엔 대략 N명의 회원이 있습니다."). 30초마다 새로고침하고 "약 N초 전에 받은 숫자(최대 약 45초 전)"를 표시한다. 서버에서 문장을 만들어 넣으므로 자바스크립트 없이도, 메신저 미리보기(og:description)에도 보인다. 이름은 wrangler.toml의 `PLACE_NAME`. `/now.txt`는 같은 문장 글자만, 숫자 카드는 `/card`.
+- 상태 구분: PC는 정상 종료(창 닫기·Ctrl+C·SIGTERM/SIGBREAK) 때 `stopped`를 보낸다(`Poster.send_now`, 최대 3초). D1 `latest`에는 `since`(상태 시작 시각), `last_ok_count`/`last_ok_at`(마지막으로 센 값)이 있다(schema.sql 끝의 ALTER, 운영 DB에는 2026-12-06 적용). 문장 페이지는 확인할 수 없을 때도 마지막으로 센 인원과 경과 시간을 보여 주고, 소식이 없으면 지난 4주 같은 요일·시간대 기록과 비교한다. 시험할 때 `&`로 띄운 프로세스는 SIGINT를 무시하므로 SIGTERM으로 끈다.
 - 통계 페이지는 `web/stats.html`(Worker의 `/stats`)이다. 바깥 라이브러리 없이 SVG로 그리고, 색은 한 가지 파랑(막대)과 같은 파랑의 순차 단계(히트맵)만 쓴다. `?theme=light|dark`로 색 모드를 고정해 볼 수 있다. 시간 축은 기록이 없는 새벽을 맨 뒤로 돌려 영업 시간이 이어지게 한다.
 - 아직 안 한 것: Windows 실제 설치와 CPU 측정, 홈페이지에 붙이기(링크·iframe·스크립트 중 선택).
 

@@ -179,7 +179,8 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 {"count": 5, "status": "ok", "updated": 1796464411.53}
 ```
 
-- `status`: `ok`(정상), `disconnected`(녹화기 연결 끊김, `count`는 `null`), `starting`(시작 중)
+- `status`: `ok`(정상), `disconnected`(녹화기 연결 끊김, `count`는 `null`), `starting`(시작 중), `stopped`(프로그램 정상 종료: 창 닫기, Ctrl+C, 종료 신호)
+- Cloudflare의 `count.json`에는 `last_ok_count`, `last_ok_at`(마지막으로 센 인원과 시각), `since`(지금 상태가 시작된 시각)가 더 있습니다.
 - `updated`: 유닉스 시각(초)
 
 ## 홈페이지 연동 (Cloudflare Workers + D1)
@@ -204,7 +205,17 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 - 갱신 시각은 서버가 받은 시각으로 기록합니다. 2분 넘게 소식이 없으면 페이지에 "확인 불가"로 나옵니다.
 - 토큰이 틀리면 거절하고(401), 인원이 0~200 정수가 아니거나 형식이 틀린 값도 거절합니다(400).
-- 문장의 탁구장 이름은 `worker/wrangler.toml`의 `PLACE_NAME`입니다. 2분 넘게 소식이 없으면 "지금은 … 인원을 확인할 수 없습니다"와 마지막 확인 시각을 보여 줍니다.
+- 문장의 탁구장 이름은 `worker/wrangler.toml`의 `PLACE_NAME`입니다. 상황별 문장:
+
+  | 상황 | 문장 |
+  |---|---|
+  | 사람이 있음 | 현재(18:39) 홍제미탁구장엔 대략 3명의 회원이 있습니다. (약 N초 전 숫자) |
+  | 0명 | 현재(18:39) 홍제미탁구장엔 회원이 없습니다. (카메라로 센 결과 0명) |
+  | 카메라 끊김 | 확인할 수 없음 + 마지막으로 센 인원 + "PC는 켜져 있지만 18:45부터 5분째 카메라 연결이 끊김" |
+  | 프로그램 정상 종료 | 확인할 수 없음 + 마지막으로 센 인원 + "18:45에 프로그램이 종료됨" |
+  | 2분 넘게 소식 없음 | 확인할 수 없음 + 마지막으로 센 인원 + "18:25부터 20분째 소식 없음" |
+
+  소식이 없거나 종료됐을 때는 지난 4주 같은 요일·시간대 기록과 비교해 "평소 이 시간엔 기록이 있었음(장비 문제일 수 있음)" 또는 "평소 이 시간엔 기록 없음(영업 시간이 아닌 듯)"을 덧붙입니다. 기록이 1주보다 적으면 생략합니다.
 - 코드는 `worker/src/index.js`, 표 구조는 `worker/schema.sql`, 설정은 `worker/wrangler.toml`입니다.
 
 ### 무료 한도 (Cloudflare Workers Free)

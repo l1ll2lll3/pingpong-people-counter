@@ -21,7 +21,7 @@ import STATS_PAGE from "../../web/stats.html";
 
 const SLOT_SEC = 600;          // 10분
 const MAX_BODY = 1024;
-const STATUSES = new Set(["ok", "disconnected", "starting"]);
+const STATUSES = new Set(["ok", "disconnected", "starting", "stopped"]);   // stopped: PC 프로그램이 정상 종료됨
 const KST = "'+9 hours'";      // 분석은 한국 시간 기준
 
 // 집계 단위별 묶는 기준 (SQLite, 한국 시간)
@@ -90,8 +90,12 @@ async function receive(request, env) {
   const slot = now - (now % SLOT_SEC);
   const stmts = [
     env.DB.prepare(
-      `INSERT INTO latest (id, count, status, updated) VALUES (1, ?1, ?2, ?3)
-       ON CONFLICT(id) DO UPDATE SET count = ?1, status = ?2, updated = ?3`
+      `INSERT INTO latest (id, count, status, updated, since, last_ok_count, last_ok_at)
+       VALUES (1, ?1, ?2, ?3, ?3, CASE WHEN ?2 = 'ok' THEN ?1 END, CASE WHEN ?2 = 'ok' THEN ?3 END)
+       ON CONFLICT(id) DO UPDATE SET count = ?1, status = ?2, updated = ?3,
+         since = CASE WHEN latest.status = ?2 THEN COALESCE(latest.since, ?3) ELSE ?3 END,
+         last_ok_count = CASE WHEN ?2 = 'ok' THEN ?1 ELSE latest.last_ok_count END,
+         last_ok_at = CASE WHEN ?2 = 'ok' THEN ?3 ELSE latest.last_ok_at END`
     ).bind(data.count, data.status, now),
   ];
   if (data.status === "ok") {
@@ -115,7 +119,8 @@ async function receive(request, env) {
 }
 
 async function current(env) {
-  const row = await env.DB.prepare("SELECT count, status, updated FROM latest WHERE id = 1").first();
+  const row = await env.DB.prepare(
+    "SELECT count, status, updated, since, last_ok_count, last_ok_at FROM latest WHERE id = 1").first();
   return json(row || { count: null, status: "nodata", updated: 0 });
 }
 
@@ -132,22 +137,91 @@ function kstTime(sec) {
   return sameDay ? hm : `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${hm}`;
 }
 
-/** 지금 인원을 한 문장으로. { ok, line, sub } */
+/** 걸린 시간 글자: "5분", "2시간 10분", "3일" */
+function dur(sec) {
+  if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))}분`;
+  if (sec < 86400) { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return m ? `${h}시간 ${m}분` : `${h}시간`; }
+  return `${Math.floor(sec / 86400)}일`;
+}
+
+/** 지난 4주 같은 요일·같은 시간대에 기록이 있었는지. null이면 판단할 만큼 기록이 쌓이지 않음 */
+async function usualAtThisHour(env, nowSec) {
+  const hour = nowSec - (nowSec % 3600);   // 한국 시간도 정시 단위가 같다 (+9시간)
+  const first = await env.DB.prepare("SELECT MIN(start) AS s FROM slots").first();
+  if (!first || first.s == null || nowSec - first.s < 7 * 86400) return null;
+  let weeks = 0, checked = 0;
+  for (let k = 1; k <= 4; k++) {
+    const from = hour - k * 7 * 86400;
+    if (from < first.s) break;
+    checked++;
+    const r = await env.DB.prepare("SELECT 1 FROM slots WHERE start >= ?1 AND start < ?2 AND n > 0 LIMIT 1").bind(from, from + 3600).first();
+    if (r) weeks++;
+  }
+  return checked ? { weeks, checked } : null;
+}
+
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
+const agoText = (sec) => (sec < 60 ? "방금" : `${dur(sec)} 전`);
+/** "18:45부터 5분째" (1분이 안 됐으면 "18:45부터") */
+const sinceText = (at, sec) => (sec < 60 ? `${kstTime(at)}부터` : `${kstTime(at)}부터 ${dur(sec)}째`);
+
+/**
+ * 지금 상태를 사람이 읽는 글로.
+ * { ok, line(큰 글씨), last(마지막으로 센 값, 없으면 ""), age(ok일 때 몇 초 전), details[], note }
+ */
 async function sentence(env) {
   const place = env.PLACE_NAME || "탁구장";
-  const row = await env.DB.prepare("SELECT count, status, updated FROM latest WHERE id = 1").first();
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (!row) return { ok: false, line: `${place} 인원 정보가 아직 없습니다.`, sub: "" };
-  const fresh = row.status === "ok" && row.count !== null && nowSec - row.updated < STALE_SEC;
-  if (fresh) {
-    const t = kstTime(row.updated);
-    const line = row.count === 0
-      ? `현재(${t}) ${place}엔 회원이 없는 것으로 보입니다.`
-      : `현재(${t}) ${place}엔 대략 ${row.count}명의 회원이 있습니다.`;
-    return { ok: true, line, age: nowSec - row.updated, sub: "카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있습니다." };
+  const row = await env.DB.prepare(
+    "SELECT count, status, updated, since, last_ok_count, last_ok_at FROM latest WHERE id = 1").first();
+  const now = Math.floor(Date.now() / 1000);
+  const out = { ok: false, line: "", last: "", age: 0, details: [], note: "" };
+  if (!row) { out.line = `${place} 인원 정보가 아직 없습니다.`; return out; }
+
+  const age = now - row.updated;
+  const alive = age < STALE_SEC;   // 탁구장 PC에서 2분 안에 소식이 왔는가
+  if (row.last_ok_at) {
+    const n = row.last_ok_count;
+    out.last = `마지막으로 센 인원은 ${n === 0 ? "0명(회원 없음)" : `대략 ${n}명`}입니다. (${kstTime(row.last_ok_at)}, ${agoText(now - row.last_ok_at)})`;
   }
-  const why = row.status === "disconnected" ? "카메라 연결이 끊겨" : "탁구장 PC가 꺼져 있거나 인터넷이 끊겨";
-  return { ok: false, line: `지금은 ${place} 인원을 확인할 수 없습니다.`, sub: `${why} 확인할 수 없습니다. (마지막 확인: ${kstTime(row.updated)})` };
+
+  if (alive && row.status === "ok") {
+    const t = kstTime(row.updated);
+    out.ok = true; out.age = age; out.last = "";
+    if (row.count === 0) {
+      out.line = `현재(${t}) ${place}엔 회원이 없습니다.`;
+      out.details.push("카메라로 센 결과 0명입니다. 카메라에 보이지 않는 곳에 있는 사람은 세지 못합니다.");
+    } else {
+      out.line = `현재(${t}) ${place}엔 대략 ${row.count}명의 회원이 있습니다.`;
+      out.details.push("카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있습니다.");
+    }
+    return out;
+  }
+
+  out.line = `지금은 ${place} 인원을 확인할 수 없습니다.`;
+  const since = row.since || row.updated;
+  if (alive && row.status === "disconnected") {
+    out.details.push(`탁구장 PC는 켜져 있지만 ${sinceText(since, now - since)} 카메라 연결이 끊겨 있습니다. 자동으로 다시 연결하는 중입니다.`);
+    return out;
+  }
+  if (alive && row.status === "starting") {
+    out.details.push("탁구장 PC 프로그램이 방금 시작되어 카메라에 연결하는 중입니다. 잠시 후 숫자가 나옵니다.");
+    return out;
+  }
+  if (row.status === "stopped") {
+    out.details.push(`${kstTime(row.updated)}에 탁구장 PC의 인원 세기 프로그램이 종료되었습니다.`);
+  } else {
+    const before = row.status === "disconnected" ? " (그 전에는 카메라 연결이 끊긴 상태였습니다)" : "";
+    out.details.push(`${sinceText(row.updated, age)} 탁구장 PC에서 소식이 없습니다${before}. PC가 꺼졌거나 인터넷이 끊겼을 수 있습니다.`);
+  }
+  const usual = await usualAtThisHour(env, now);
+  if (usual) {
+    const k = new Date((now + 9 * 3600) * 1000);
+    const when = `${WD[k.getUTCDay()]}요일 ${k.getUTCHours()}시대`;
+    out.note = usual.weeks >= Math.ceil(usual.checked / 2)
+      ? `지난 ${usual.checked}주 중 ${usual.weeks}주는 이 시간(${when})에 기록이 있었습니다. 장비나 인터넷 문제일 수 있습니다.`
+      : `지난 ${usual.checked}주 동안 이 시간(${when})에는 기록이 ${usual.weeks ? "거의 " : ""}없었습니다. 영업 시간이 아니거나 PC를 꺼 둔 것으로 보입니다.`;
+  }
+  return out;
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -162,8 +236,8 @@ async function sentencePage(env) {
 <meta http-equiv="refresh" content="${PAGE_REFRESH_SEC}">
 <title>${place} 현재 인원</title>
 <meta property="og:title" content="${place} 현재 인원">
-<meta property="og:description" content="${esc(s.line)}">
-<meta name="description" content="${esc(s.line)}">
+<meta property="og:description" content="${esc(s.line + (s.last ? " " + s.last : ""))}">
+<meta name="description" content="${esc(s.line + (s.last ? " " + s.last : ""))}">
 <style>
   :root { color-scheme: light dark; --bg:#f9f9f9; --fg:#191919; --sub:#666; --link:#2370cd; }
   @media (prefers-color-scheme: dark) { :root { --bg:#111418; --fg:#eef1f4; --sub:#9aa3ad; --link:#84b9f3; } }
@@ -180,8 +254,9 @@ async function sentencePage(env) {
 <body>
 <main>
   <p class="line">${esc(s.line)}</p>
+  ${s.last ? `<p class="age"><b>${esc(s.last)}</b></p>` : ""}
   ${s.ok ? `<p class="age">약 <b id="age">${s.age}</b>초 전에 받은 숫자입니다. (최대 약 ${POST_EVERY_SEC + PAGE_REFRESH_SEC}초 전 숫자)</p>` : ""}
-  <p class="sub">${s.ok ? `숫자는 ${POST_EVERY_SEC}초마다 들어오고, 이 페이지는 ${PAGE_REFRESH_SEC}초마다 새로고침됩니다. ` : ""}${esc(s.sub)}</p>
+  <p class="sub">${s.details.map(esc).join(" ")}${s.note ? `<br>${esc(s.note)}` : ""}${s.ok ? `<br>숫자는 ${POST_EVERY_SEC}초마다 들어오고, 이 페이지는 ${PAGE_REFRESH_SEC}초마다 새로고침됩니다.` : ""}</p>
   <nav><a href="/stats">요일·시간대 통계 보기</a><a href="/card">숫자로 크게 보기</a></nav>
 </main>
 ${s.ok ? `<script>
@@ -196,7 +271,7 @@ ${s.ok ? `<script>
 
 async function sentenceText(env) {
   const s = await sentence(env);
-  return new Response(s.line + "\n", {
+  return new Response(s.line + (s.last ? " " + s.last : "") + "\n", {
     headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
   });
 }

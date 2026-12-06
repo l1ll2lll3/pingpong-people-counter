@@ -152,20 +152,26 @@ class Poster:
             pass
         self.q.put_nowait(payload)
 
+    def _post(self, payload, timeout):
+        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), method="POST")
+        req.add_header("Content-Type", "application/json")
+        # Cloudflare는 기본 이름표(Python-urllib)를 봇으로 보고 403(error 1010)으로 막는다
+        req.add_header("User-Agent", "PingPongPeopleCounter/1.0")
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                r.read()
+        except Exception as e:
+            log.warning("전송 실패: %s", e)
+
+    def send_now(self, payload, timeout=3):
+        """프로그램을 끝낼 때처럼 기다렸다 보내야 할 때 (최대 timeout초)."""
+        self._post(payload, timeout)
+
     def _run(self):
         while True:
-            payload = self.q.get()
-            req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), method="POST")
-            req.add_header("Content-Type", "application/json")
-            # Cloudflare는 기본 이름표(Python-urllib)를 봇으로 보고 403(error 1010)으로 막는다
-            req.add_header("User-Agent", "PingPongPeopleCounter/1.0")
-            if self.token:
-                req.add_header("Authorization", f"Bearer {self.token}")
-            try:
-                with urllib.request.urlopen(req, timeout=10) as r:
-                    r.read()
-            except Exception as e:
-                log.warning("전송 실패: %s", e)
+            self._post(self.q.get(), 10)
 
 
 def start_web(port, state):
@@ -470,12 +476,19 @@ def main():
 
     worker = threading.Thread(target=count_thread, daemon=True)
     worker.start()
-    if args.show:
-        show_window(reader, view, view_lock)   # 창은 메인 스레드에서 (macOS 요구 사항)
+    try:
+        if args.show:
+            show_window(reader, view, view_lock)   # 창은 메인 스레드에서 (macOS 요구 사항)
+        else:
+            while worker.is_alive():
+                worker.join(1)
+    finally:
+        # 정상 종료(창 닫기, Ctrl+C, 종료 신호)를 홈페이지에 알린다 → "PC 꺼짐·인터넷 끊김"과 구분
         reader.stop.set()
-        return
-    while worker.is_alive():
-        worker.join(1)
+        state.set(None, "stopped")
+        if poster:
+            poster.send_now(dict(state.data))
+        log.info("종료합니다")
 
 
 def rss_mb():
@@ -486,7 +499,15 @@ def rss_mb():
         return "?"
 
 
+def _stop_signal(signum, frame):
+    raise KeyboardInterrupt   # 종료 신호도 Ctrl+C처럼 처리해서 'stopped'를 보내고 끝낸다
+
+
 if __name__ == "__main__":
+    import signal
+    for name in ("SIGTERM", "SIGBREAK"):   # SIGBREAK: Windows 콘솔 Ctrl+Break
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _stop_signal)
     try:
         main()
     except KeyboardInterrupt:
