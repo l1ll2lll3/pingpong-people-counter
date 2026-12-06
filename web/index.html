@@ -32,7 +32,7 @@
   <h1>탁구장 현재 인원</h1>
   <div id="num" class="num na">불러오는 중</div>
   <div class="meta"><span id="dot" class="dot bad"></span><span id="meta"></span></div>
-  <a id="stats" class="stats" href="stats" hidden>요일·시간대 통계 보기 →</a>
+  <a id="stats" class="stats" href="/" hidden>그래프로 보기 →</a>
 </main>
 <script>
   // count.json 주소. 홈페이지 서버에 올릴 때는 그 서버의 주소로 바꾼다.
@@ -87,7 +87,7 @@
   }
 
   // 통계가 있는 서버(Cloudflare)에서만 통계 링크를 보여 준다 (탁구장 PC의 내장 페이지에는 없음)
-  fetch("stats.json?unit=year").then((r) => { if (r.ok) $("stats").hidden = false; }).catch(() => {});
+  fetch("public.json").then((r) => { if (r.ok) $("stats").hidden = false; }).catch(() => {});
   load();
   setInterval(load, 15000);   // 15초마다 (Cloudflare 무료 요청 한도 고려)
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

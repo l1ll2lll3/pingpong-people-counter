@@ -7,17 +7,20 @@
  * 에 저장하고, 인원 페이지와 숫자를 내보낸다. 영상이나 화면은 받지 않는다.
  *
  *   POST /api/count   탁구장 PC만 (Authorization: Bearer <API_TOKEN>)
- *   GET  /            문장 페이지: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." (1분마다 새로고침)
+ *   GET  /            회원용 대시보드 (web/dashboard.html): 지금 인원·혼잡도·오늘 흐름·요일×시간대
+ *   GET  /admin/      관계자용 대시보드 (같은 파일, 기간별 추이·표 추가). 비밀번호(Worker secret ADMIN_PASSWORD)
+ *   GET  /now         문장 페이지: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." (30초마다 새로고침)
  *   GET  /now.txt     같은 문장, 글자만
  *   GET  /card        숫자 카드 페이지 (web/index.html)
- *   GET  /stats       통계 그래프 페이지 (web/stats.html)
  *   GET  /count.json  {"count":4,"status":"ok","updated":<서버가 받은 시각>}
- *   GET  /stats.json  기간별 집계 ?unit=hour|day|week|month|quarter|half|year|weekday_hour|hour_of_day|weekday
+ *   GET  /now.json    지금 상태 + 문장
+ *   GET  /public.json 회원용 통계: 오늘 10분 단위, 최근 30일 요일×시간대
+ *   GET  /admin/stats.json  기간별 집계 (관계자만) ?unit=slot|hour|day|week|month|quarter|half|year|weekday_hour|hour_of_day|weekday
  *                     &from=YYYY-MM-DD&to=YYYY-MM-DD
  *   GET  /healthz     상태 확인
  */
 import PAGE from "../../web/index.html";
-import STATS_PAGE from "../../web/stats.html";
+import DASHBOARD from "../../web/dashboard.html";
 
 const SLOT_SEC = 600;          // 10분
 const MAX_BODY = 1024;
@@ -27,6 +30,7 @@ const KST = "'+9 hours'";      // 분석은 한국 시간 기준
 // 집계 단위별 묶는 기준 (SQLite, 한국 시간)
 const T = `start, 'unixepoch', ${KST}`;
 const UNITS = {
+  slot: "start",                                                // 10분 칸 그대로 (UTC 초)
   hour: `strftime('%Y-%m-%d %H:00', ${T})`,
   day: `strftime('%Y-%m-%d', ${T})`,
   week: `date(${T}, '-6 days', 'weekday 1')`,                 // 그 주 월요일
@@ -174,8 +178,9 @@ async function sentence(env) {
   const row = await env.DB.prepare(
     "SELECT count, status, updated, since, last_ok_count, last_ok_at FROM latest WHERE id = 1").first();
   const now = Math.floor(Date.now() / 1000);
-  const out = { ok: false, line: "", last: "", age: 0, details: [], note: "" };
+  const out = { ok: false, line: "", last: "", age: 0, details: [], note: "", place, status: "nodata" };
   if (!row) { out.line = `${place} 인원 정보가 아직 없습니다.`; return out; }
+  Object.assign(out, row);
 
   const age = now - row.updated;
   const alive = age < STALE_SEC;   // 탁구장 PC에서 2분 안에 소식이 왔는가
@@ -257,7 +262,7 @@ async function sentencePage(env) {
   ${s.last ? `<p class="age"><b>${esc(s.last)}</b></p>` : ""}
   ${s.ok ? `<p class="age">약 <b id="age">${s.age}</b>초 전에 받은 숫자입니다. (최대 약 ${POST_EVERY_SEC + PAGE_REFRESH_SEC}초 전 숫자)</p>` : ""}
   <p class="sub">${s.details.map(esc).join(" ")}${s.note ? `<br>${esc(s.note)}` : ""}${s.ok ? `<br>숫자는 ${POST_EVERY_SEC}초마다 들어오고, 이 페이지는 ${PAGE_REFRESH_SEC}초마다 새로고침됩니다.` : ""}</p>
-  <nav><a href="/stats">요일·시간대 통계 보기</a><a href="/card">숫자로 크게 보기</a></nav>
+  <nav><a href="/">그래프로 보기</a><a href="/card">숫자로 크게 보기</a></nav>
 </main>
 ${s.ok ? `<script>
   // 열어 둔 동안에도 '몇 초 전'이 올라가게 (서버가 계산한 값 + 페이지를 연 뒤 지난 시간)
@@ -283,13 +288,7 @@ function kstDay(s) {
   return Number.isNaN(t) ? null : t / 1000;
 }
 
-async function stats(url, env) {
-  const unit = url.searchParams.get("unit") || "day";
-  const key = UNITS[unit];
-  if (!key) return json({ error: `unit은 ${Object.keys(UNITS).join(", ")} 중 하나` }, 400);
-  const now = Math.floor(Date.now() / 1000);
-  const from = kstDay(url.searchParams.get("from")) ?? now - 90 * 86400;   // 기본: 최근 90일
-  const to = (kstDay(url.searchParams.get("to")) ?? now) + 86400;          // to 날짜 포함
+async function aggregate(env, key, from, to) {
   const { results } = await env.DB.prepare(
     `SELECT ${key} AS key,
             ROUND(1.0 * SUM(sum) / SUM(n), 1) AS avg,
@@ -299,7 +298,56 @@ async function stats(url, env) {
      FROM slots WHERE start >= ?1 AND start < ?2
      GROUP BY key ORDER BY key`
   ).bind(from, to).all();
-  return json({ unit, timezone: "Asia/Seoul", rows: results });
+  return results;
+}
+
+async function stats(url, env) {
+  const unit = url.searchParams.get("unit") || "day";
+  const key = UNITS[unit];
+  if (!key) return json({ error: `unit은 ${Object.keys(UNITS).join(", ")} 중 하나` }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  const from = kstDay(url.searchParams.get("from")) ?? now - 90 * 86400;   // 기본: 최근 90일
+  const to = (kstDay(url.searchParams.get("to")) ?? now) + 86400;          // to 날짜 포함
+  return json({ unit, timezone: "Asia/Seoul", rows: await aggregate(env, key, from, to) });
+}
+
+/** 회원용: 오늘(한국 날짜) 10분 단위와 최근 30일 요일×시간대만 */
+async function publicStats(env) {
+  const today = kstDay(new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10));
+  const [t, h] = await Promise.all([
+    aggregate(env, UNITS.slot, today, today + 86400),
+    aggregate(env, UNITS.weekday_hour, today - 29 * 86400, today + 86400),
+  ]);
+  return json({ timezone: "Asia/Seoul", today: t, heat: h });
+}
+
+// ---------- 관계자 비밀번호 (HTTP Basic, 아이디는 아무거나) ----------
+async function sha(s) { return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))); }
+async function adminOk(request, env) {
+  const h = request.headers.get("Authorization") || "";
+  if (!env.ADMIN_PASSWORD || !h.startsWith("Basic ")) return false;
+  let pass;
+  try {
+    const raw = new TextDecoder().decode(Uint8Array.from(atob(h.slice(6)), (c) => c.charCodeAt(0)));
+    pass = raw.slice(raw.indexOf(":") + 1);
+  } catch { return false; }
+  return crypto.subtle.timingSafeEqual(await sha(pass), await sha(env.ADMIN_PASSWORD));
+}
+function askPassword(env) {
+  if (!env.ADMIN_PASSWORD) return text("관계자 비밀번호가 아직 설정되지 않았습니다.", 503);
+  return new Response("관계자 전용 페이지입니다. 비밀번호를 입력하세요.", {
+    status: 401,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "WWW-Authenticate": 'Basic realm="staff", charset="UTF-8"' },
+  });
+}
+
+async function dashboard(env) {
+  const s = await sentence(env), place = esc(env.PLACE_NAME || "탁구장"), d = esc(s.line + (s.last ? " " + s.last : ""));
+  const og = `<meta property="og:title" content="${place} 현재 인원">
+<meta property="og:description" content="${d}">
+<meta name="description" content="${d}">`;
+  return new Response(DASHBOARD.replace("<!--OG-->", og),
+    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 export default {
@@ -310,14 +358,21 @@ export default {
     try {
       if (m === "POST" && pathname === "/api/count") return await receive(request, env);
       if (m !== "GET" && m !== "HEAD") return text("method not allowed", 405);
-      if (pathname === "/") return await sentencePage(env);
+      if (pathname === "/") return await dashboard(env);
+      if (pathname === "/now") return await sentencePage(env);
       if (pathname === "/now.txt") return await sentenceText(env);
       if (pathname === "/card" || pathname === "/index.html")
         return new Response(PAGE, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-      if (pathname === "/stats" || pathname === "/stats.html")
-        return new Response(STATS_PAGE, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
       if (pathname === "/count.json") return await current(env);
-      if (pathname === "/stats.json") return await stats(url, env);
+      if (pathname === "/now.json") return json(await sentence(env));
+      if (pathname === "/public.json") return await publicStats(env);
+      if (pathname === "/stats" || pathname === "/admin") return Response.redirect(`${url.origin}/admin/`, 301);
+      if (pathname.startsWith("/admin/") || pathname === "/stats.json") {
+        if (!(await adminOk(request, env))) return askPassword(env);
+        if (pathname === "/admin/") return await dashboard(env);
+        if (pathname === "/admin/stats.json" || pathname === "/stats.json") return await stats(url, env);
+        return text("not found", 404);
+      }
       if (pathname === "/healthz") return text("ok", 200);
       return text("not found", 404);
     } catch (e) {

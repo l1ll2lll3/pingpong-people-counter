@@ -28,7 +28,7 @@
 | `person_counter.py` | 본 프로그램 (한 파일) |
 | `requirements.txt` | 필요한 Python 패키지 목록 |
 | `config.example.json` | 설정 예시. `config.json`으로 복사해서 고쳐 씀 |
-| `web/stats.html` | 통계 그래프 페이지 (Cloudflare의 `/stats`) |
+| `web/dashboard.html` | 대시보드 페이지 (Cloudflare의 `/` 회원용, `/admin/` 관계자용) |
 | `web/index.html` | 인원 페이지 (15초마다 갱신, 2분 넘게 갱신 없으면 "확인 불가"). 탁구장 PC와 Cloudflare가 같이 씀 |
 | `setup.bat` | Windows 설치 (가상환경 만들기, 패키지 설치, `config.json` 만들기) |
 | `run.bat` | Windows에서 창 없이 실행 |
@@ -189,18 +189,21 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ```
 [탁구장 PC] ──15초마다 HTTPS POST (숫자 + 토큰)──▶ [Cloudflare Worker] ──▶ D1 (latest, slots)
-                                                           ◀── 휴대폰·홈페이지 (/, /count.json, /stats.json)
+                                                           ◀── 휴대폰·홈페이지 (/, /now, /count.json)
 ```
 
 | 주소 | 누가 | 내용 |
 |---|---|---|
 | `POST /api/count` | 탁구장 PC만 (`Authorization: Bearer <토큰>`) | 인원 숫자 보내기 |
-| `GET /` | 누구나 | **문장 페이지**: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." + "약 N초 전에 받은 숫자 (최대 약 45초 전)". 30초마다 새로고침. 메신저로 공유하면 미리보기에도 이 문장이 나옴 |
+| `GET /` | 누구나 (회원용) | **대시보드**: 지금 인원·혼잡도(한산 0~4 / 보통 5~9 / 붐빔 10명~)·평소와 비교·오늘 흐름·요일×시간대. 메신저 미리보기에는 문장이 나옴 |
+| `GET /admin/` | 관계자 (비밀번호) | 회원용 내용 + 오늘 평균·최대, 최근 7일, 기간별(시간~년) 추이와 표, 카메라 끊김 시간 |
+| `GET /now` | 누구나 | **문장 페이지**: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." + "약 N초 전에 받은 숫자 (최대 약 45초 전)". 30초마다 새로고침 |
 | `GET /now.txt` | 누구나 | 같은 문장, 글자만 |
 | `GET /card` | 누구나 | 숫자 카드 페이지 (`web/index.html`과 같음) |
-| `GET /stats` | 누구나 | 통계 그래프 페이지: 오늘 평균·최대, 요일×시간 히트맵, 시간대별·기간별 평균 (`web/stats.html`) |
 | `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
-| `GET /stats.json` | 누구나 | 기간별 평균·최대 인원 (아래 "통계") |
+| `GET /now.json` | 누구나 | 지금 상태와 문장 |
+| `GET /public.json` | 누구나 | 오늘 10분 단위, 최근 30일 요일×시간대 (회원용 대시보드가 씀) |
+| `GET /admin/stats.json` | 관계자 (비밀번호) | 기간별 평균·최대 인원 (아래 "통계") |
 | `GET /healthz` | 누구나 | 서버 상태 확인 |
 
 - 갱신 시각은 서버가 받은 시각으로 기록합니다. 2분 넘게 소식이 없으면 페이지에 "확인 불가"로 나옵니다.
@@ -260,9 +263,11 @@ npx wrangler deploy                           # 배포 → https://pingpong-coun
 
 상태가 바뀌면(연결, 끊김) 바로, 그 밖에는 `post_every`(15초)마다 보냅니다. 전송에 실패하면 로그에 `전송 실패`가 남고 다음 주기에 다시 보냅니다.
 
-### 통계 (`/stats.json`)
+### 통계 (`/admin/stats.json`, 관계자만)
 
-`/stats.json?unit=<단위>&from=YYYY-MM-DD&to=YYYY-MM-DD` (날짜는 한국 날짜, 생략하면 최근 90일)
+관계자 비밀번호는 Worker secret으로 둡니다. 터미널에서 `cd worker && npx wrangler secret put ADMIN_PASSWORD`. 브라우저가 묻는 아이디는 아무거나, 비밀번호만 맞으면 됩니다.
+
+`/admin/stats.json?unit=<단위>&from=YYYY-MM-DD&to=YYYY-MM-DD` (날짜는 한국 날짜, 생략하면 최근 90일)
 
 | unit | 묶는 기준 | key 예시 |
 |---|---|---|
@@ -276,11 +281,11 @@ npx wrangler deploy                           # 배포 → https://pingpong-coun
 각 줄: `avg`(평균 인원), `max`(최대), `minutes`(데이터가 있던 시간, 분), `down`(카메라 끊김 보고 수).
 PC가 꺼져 있던 시간은 기록이 없으므로 평균에 0명으로 섞이지 않습니다.
 
-예: `https://pingpong-count.<계정>.workers.dev/stats.json?unit=weekday_hour&from=2027-01-01` → 요일·시간대별로 언제 붐비는지
+예: `https://pingpong-count.<계정>.workers.dev/admin/stats.json?unit=weekday_hour&from=2027-01-01` → 요일·시간대별로 언제 붐비는지
 
 ### 홈페이지에 보여 주기
 
-1. **링크**: "지금 탁구장 인원 보기" 버튼으로 `https://pingpong-count.hongjeme.workers.dev`를 엽니다 (문장 페이지).
+1. **링크**: "지금 탁구장 인원 보기" 버튼으로 `https://pingpong-count.hongjeme.workers.dev`를 엽니다 (회원용 대시보드).
 2. **끼워 넣기**: `<iframe src="https://pingpong-count.<계정>.workers.dev" width="360" height="260" style="border:0"></iframe>`
 3. **숫자만**: 홈페이지 스크립트에서 `fetch(".../count.json")`으로 읽어 원하는 모양으로 표시합니다. `updated`가 2분보다 오래됐으면 "확인 불가"로 보여 줍니다.
 

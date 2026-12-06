@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>홍제미탁구장 현재 인원</title>
+<!--OG-->
+<script>
+  // 색 모드(?theme=light|dark로 고정 가능)와 회원용/관계자용 구분
+  (function () {
+    var q = new URLSearchParams(location.search).get("theme"), c = document.documentElement.classList;
+    if (q ? q === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) c.add("dark");
+    c.add(location.pathname.indexOf("/admin") === 0 ? "admin" : "public");
+  })();
+</script>
+<style>
+  :root {
+    --page: #f7f7f7; --card: #ffffff; --line: #e6e6e6;
+    --ink: #191919; --sub: #666666; --faint: #999999;
+    --blue: #2f86eb; --blue-dark: #0f4a96; --blue-wash: #d9e9fc;
+    --grid: #ececec; --axis: #c8c8c8; --empty: #f0f0f0; --chip: #f0f0f0;
+    --quiet: #0aac23; --quiet-pale: #c5ebcb;
+    --normal: #fbb315; --normal-pale: #fde7b5;
+    --busy: #f18a59; --busy-pale: #fbdcd1;
+    --stale: #f2a600;
+  }
+  html.dark {
+    --page: #111418; --card: #1a1e23; --line: #2a3038;
+    --ink: #eef1f4; --sub: #9aa3ad; --faint: #6b737c;
+    --blue: #338ced; --blue-dark: #8dbff5; --blue-wash: #1c3350;
+    --grid: #262c33; --axis: #3a424c; --empty: #242a31; --chip: #242a31;
+    --quiet-pale: #1d3a23; --normal-pale: #3d3216; --busy-pale: #3f261c;
+    color-scheme: dark;
+  }
+  html.public .side, html.public #trend-card { display: none; }
+  html.public .grid-top { grid-template-columns: minmax(0, 1fr); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+    font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -0.3px; }
+  .date { color: var(--sub); font-size: 14px; margin-top: 4px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line);
+    border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--quiet); display: inline-block; }
+  .pill.bad i { background: var(--stale); }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
+  .grid-top { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
+  .side { display: grid; gap: 14px; }
+  @media (max-width: 720px) { .grid-top { grid-template-columns: minmax(0, 1fr); } }
+  .label { font-size: 14px; color: var(--sub); }
+
+  /* 지금 인원 */
+  .now-row { display: flex; justify-content: space-between; align-items: flex-end; margin: 18px 0 18px; gap: 12px; }
+  .big { font-size: 96px; font-weight: 800; line-height: 0.9; letter-spacing: -3px; }
+  .big small { font-size: 26px; font-weight: 700; color: var(--sub); margin-left: 8px; letter-spacing: 0; }
+  .big.na { font-size: 40px; letter-spacing: -1px; line-height: 1.2; }
+  .big.old { color: var(--faint); }
+  .badge-box { text-align: right; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; background: var(--chip); border-radius: 999px;
+    padding: 8px 16px; font-size: 18px; font-weight: 700; }
+  .badge i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .badge-sub { font-size: 14px; color: var(--sub); margin-top: 8px; }
+  .level { position: relative; margin-top: 22px; }
+  .level .bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .level .bars span { height: 10px; border-radius: 6px; }
+  .level .names { display: grid; grid-template-columns: repeat(3, 1fr); font-size: 12px; color: var(--sub); text-align: center; margin-top: 8px; }
+  .level .names b { color: var(--ink); }
+  .marker { position: absolute; top: -14px; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent;
+    border-top: 8px solid var(--ink); transform: translateX(-6px); transition: left .3s; }
+  .compare { font-size: 15px; margin: 18px 0 0; line-height: 1.5; word-break: keep-all; }
+  .compare .muted { color: var(--sub); font-size: 13px; display: block; margin-top: 2px; }
+  .flow-head { display: flex; justify-content: space-between; margin: 22px 0 6px; font-size: 13px; }
+  .flow-head b { font-size: 14px; }
+  .flow-head span { color: var(--sub); }
+
+  /* 오른쪽 숫자 카드 */
+  .stat .value { font-size: 34px; font-weight: 800; margin-top: 10px; letter-spacing: -0.5px; }
+  .stat .value small { font-size: 15px; font-weight: 700; color: var(--sub); margin-left: 4px; }
+  .stat .note { font-size: 13px; color: var(--sub); margin-top: 6px; }
+
+  /* 기간별 */
+  .sec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .sec-head h2 { font-size: 18px; margin: 0; }
+  .sec-head .label { margin-top: 4px; }
+  .btn { border: 1px solid #cfcfcf; background: var(--card); border-radius: 10px; padding: 9px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: var(--page); }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; background: var(--chip); border-radius: 12px; padding: 4px; margin: 16px 0 14px; }
+  .seg button { border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink);
+    padding: 8px 14px; border-radius: 9px; cursor: pointer; min-width: 48px; }
+  .seg button:hover { background: rgba(0,0,0,0.05); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+  .summary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-size: 14px; margin-bottom: 6px; }
+  .summary .muted { color: var(--sub); }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--sub); align-items: center; }
+  .legend .sq { width: 10px; height: 10px; border-radius: 3px; background: var(--blue); display: inline-block; margin-right: 5px; vertical-align: -1px; }
+  .legend .dash { width: 14px; height: 2px; background: var(--ink); display: inline-block; margin-right: 5px; vertical-align: 3px; }
+
+  /* 히트맵 */
+  .heat-wrap { overflow-x: auto; margin-top: 14px; }
+  .ramp-legend { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); margin-top: 12px; }
+  .ramp-legend .bar { width: 130px; height: 8px; border-radius: 4px;
+    background: linear-gradient(90deg, #cce3fd, #6aabf1, #2f86eb, #1757ac, #0e3d7e); }
+  html.dark .ramp-legend .bar { background: linear-gradient(90deg, #1c3350, #2363b0, #2f86eb, #8dbff5, #c4ddfa); }
+  .insights { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  @media (max-width: 560px) { .insights { grid-template-columns: 1fr; } }
+  .insight { background: var(--chip); border-radius: 14px; padding: 14px 16px; }
+  .insight .k { font-size: 13px; color: var(--sub); }
+  .insight .v { font-size: 18px; font-weight: 800; margin-top: 4px; }
+  .insight .s { font-size: 13px; color: var(--sub); margin-top: 2px; }
+
+  .chart { position: relative; width: 100%; }
+  svg text { fill: var(--sub); font-size: 11px; font-variant-numeric: tabular-nums; }
+  svg text.val { fill: var(--ink); font-weight: 700; font-size: 12px; }
+  .empty { color: var(--sub); font-size: 14px; text-align: center; padding: 30px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--grid); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--sub); font-weight: 600; }
+  footer { font-size: 12px; color: var(--sub); line-height: 1.7; margin-top: 16px; word-break: keep-all; }
+  footer a { color: var(--sub); }
+  #tip { position: fixed; z-index: 10; pointer-events: none; display: none; background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 11px; font-size: 13px; line-height: 1.5; box-shadow: 0 6px 20px rgba(0,0,0,0.12); white-space: nowrap; }
+  #tip b { font-size: 15px; }
+  #tip .m { color: var(--sub); }
+  .mt { margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="place">홍제미탁구장</h1>
+      <div class="date" id="date">현재 인원</div>
+    </div>
+    <div class="pill bad" id="pill"><i></i><span id="pill-text">불러오는 중</span></div>
+  </header>
+
+  <div class="grid-top">
+    <section class="card">
+      <div class="label">지금 탁구장에 있는 사람</div>
+      <div class="now-row">
+        <div class="big na" id="big">-</div>
+        <div class="badge-box">
+          <div class="badge" id="badge"><i></i><span>-</span></div>
+          <div class="badge-sub" id="badge-sub">&nbsp;</div>
+        </div>
+      </div>
+      <div class="level" id="level">
+        <div class="marker" id="marker" hidden></div>
+        <div class="bars"><span id="lv0"></span><span id="lv1"></span><span id="lv2"></span></div>
+        <div class="names"><span id="ln0">한산 0~4명</span><span id="ln1">보통 5~9명</span><span id="ln2">붐빔 10명~</span></div>
+      </div>
+      <p class="compare" id="compare">&nbsp;</p>
+      <div class="flow-head"><b>오늘 흐름</b><span>10분 단위 기록</span></div>
+      <div class="chart" id="c-flow"></div>
+    </section>
+
+    <div class="side">
+      <section class="card stat"><div class="label">오늘 평균</div><div class="value" id="today-avg">-</div><div class="note" id="today-avg-note">&nbsp;</div></section>
+      <section class="card stat"><div class="label">오늘 최대</div><div class="value" id="today-max">-</div><div class="note" id="today-max-note">&nbsp;</div></section>
+      <section class="card stat"><div class="label">최근 7일 평균</div><div class="value" id="week-avg">-</div><div class="note" id="week-note">&nbsp;</div></section>
+    </div>
+  </div>
+
+  <section class="card mt" id="trend-card">
+    <div class="sec-head">
+      <div><h2 id="trend-title">일별 평균 인원</h2><div class="label" id="trend-range">최근 14일</div></div>
+      <button class="btn" id="table-btn" aria-expanded="false">표로 보기</button>
+    </div>
+    <div class="seg" id="seg">
+      <button data-u="hour">시간</button><button data-u="day">일</button><button data-u="week">주</button><button data-u="month">월</button>
+      <button data-u="quarter">분기</button><button data-u="half">반기</button><button data-u="year">년</button>
+    </div>
+    <div class="summary">
+      <div id="trend-sum">&nbsp;</div>
+      <div class="legend"><span><span class="sq"></span>평균 인원</span><span><span class="dash"></span>최대 인원</span></div>
+    </div>
+    <div class="chart" id="c-trend"></div>
+    <div id="trend-table" hidden></div>
+  </section>
+
+  <section class="card mt">
+    <div class="sec-head"><div><h2>언제 붐비나요?</h2><div class="label">최근 30일 · 요일 × 시간대별 평균 인원</div></div></div>
+    <div class="heat-wrap"><div class="chart" id="c-heat"></div></div>
+    <div class="ramp-legend" id="ramp-legend" hidden><span id="ramp-lo"></span><span class="bar"></span><span id="ramp-hi"></span></div>
+    <div class="insights" id="insights" hidden>
+      <div class="insight"><div class="k">가장 한산한 시간대</div><div class="v" id="ins-lo">-</div><div class="s" id="ins-lo-s"></div></div>
+      <div class="insight"><div class="k">가장 붐비는 시간대</div><div class="v" id="ins-hi">-</div><div class="s" id="ins-hi-s"></div></div>
+    </div>
+  </section>
+
+  <footer>
+    10분마다 기록한 현재 인원으로 계산한 값이에요. 탁구장에 다녀간 사람 수가 아니라, 그 시간대에 탁구장에 있던 평균·최대 인원이에요.
+    탁구장 PC가 꺼져 있던 시간은 평균에 넣지 않아요. 시간은 한국 시간 기준이에요.
+    카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있어요. · <a href="/now">문장으로 보기</a><span id="admin-links"></span>
+  </footer>
+</div>
+<div id="tip"></div>
+
+<script>
+(() => {
+  // 혼잡도 기준 (디자인 시안)
+  const LEVELS = [
+    { name: "한산", range: "0~4명", max: 4, desc: "여유 있어요", color: "var(--quiet)", pale: "var(--quiet-pale)" },
+    { name: "보통", range: "5~9명", max: 9, desc: "적당히 붐벼요", color: "var(--normal)", pale: "var(--normal-pale)" },
+    { name: "붐빔", range: "10명~", max: Infinity, desc: "많이 붐벼요", color: "var(--busy)", pale: "var(--busy-pale)" },
+  ];
+  const WD = ["일", "월", "화", "수", "목", "금", "토"], WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
+  const ADMIN = document.documentElement.classList.contains("admin");
+  const DARK = document.documentElement.classList.contains("dark");
+  // 요일×시간대 색: 한 가지 파랑의 단계 (적을수록 배경에 가깝게)
+  const RAMP = DARK ? ["#1c3350", "#1f4a80", "#2363b0", "#2f86eb", "#5aa2f0", "#8dbff5", "#c4ddfa"]
+                    : ["#cce3fd", "#9dc8f7", "#6aabf1", "#2f86eb", "#2370cd", "#1757ac", "#0e3d7e"];
+  const DAY = 86400, KST = 9 * 3600;
+  const UNIT = {   // 기간별 그래프: 단위별 제목·범위·보여 줄 개수
+    hour: { title: "시간별 평균 인원", range: "최근 24시간", days: 2, n: 24 },
+    day: { title: "일별 평균 인원", range: "최근 14일", days: 14, n: 14 },
+    week: { title: "주별 평균 인원", range: "최근 12주", days: 84, n: 12 },
+    month: { title: "월별 평균 인원", range: "최근 12개월", days: 366, n: 12 },
+    quarter: { title: "분기별 평균 인원", range: "최근 8분기", days: 731, n: 8 },
+    half: { title: "반기별 평균 인원", range: "최근 3년", days: 1096, n: 6 },
+    year: { title: "연도별 평균 인원", range: "전체", days: 0, n: 50 },
+  };
+  let unit = "day", showTable = false, cache = {};
+  const $ = (id) => document.getElementById(id);
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const kst = (sec) => new Date((sec + KST) * 1000);                 // getUTC*로 한국 시각을 읽는다
+  const kstDate = (daysAgo = 0) => kst(nowSec() - daysAgo * DAY).toISOString().slice(0, 10);
+  const hm = (sec) => { const d = kst(sec); return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+  const f1 = (v) => (v == null ? "-" : (Math.round(v * 10) / 10).toFixed(1));
+  const mins = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? " " + (m % 60) + "분" : ""}` : `${m}분`);
+  const level = (n) => LEVELS.findIndex((l) => n <= l.max);
+
+  async function get(path) { const r = await fetch(location.origin + path, { cache: "no-store", credentials: "same-origin" }); if (!r.ok) throw new Error(r.status); return r.json(); }
+  const ok = (rows) => (rows || []).filter((r) => r.avg != null);   // 카메라가 끊겨 숫자가 없는 칸은 그래프에서 뺀다
+  const stats = (u, from, to) => get(`/admin/stats.json?unit=${u}&from=${from}&to=${to}`).then((d) => ok(d.rows));
+  function combine(rows) {
+    const m = rows.reduce((s, r) => s + (r.minutes || 0), 0);
+    return m ? { avg: rows.reduce((s, r) => s + r.avg * (r.minutes || 0), 0) / m, max: Math.max(...rows.map((r) => r.max ?? 0)), minutes: m } : null;
+  }
+
+  // ---------- 툴팁 ----------
+  const tip = $("tip");
+  function showTip(e, html) {
+    tip.innerHTML = html; tip.style.display = "block";
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = e.clientX + 12, y = e.clientY - h - 12;
+    if (x + w > innerWidth - 6) x = e.clientX - w - 12;
+    if (y < 6) y = e.clientY + 14;
+    tip.style.left = Math.max(6, x) + "px"; tip.style.top = y + "px";
+  }
+  const hideTip = () => (tip.style.display = "none");
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest("[data-hit]")) hideTip(); });
+  const S = (tag, a = {}) => { const el = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in a) el.setAttribute(k, a[k]); return el; };
+  function hit(el, html) {
+    el.setAttribute("data-hit", 1);
+    el.addEventListener("pointermove", (e) => showTip(e, html)); el.addEventListener("pointerdown", (e) => showTip(e, html));
+    el.addEventListener("pointerleave", hideTip);
+  }
+
+  // ---------- 지금 인원 ----------
+  function renderNow(d) {
+    $("place").textContent = d.place || "홍제미탁구장";
+    const t = kst(nowSec());
+    $("date").textContent = `현재 인원 · ${t.getUTCFullYear()}년 ${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 ${WD[t.getUTCDay()]}요일`;
+    const big = $("big"), badge = $("badge"), marker = $("marker");
+    if (d.ok) {
+      $("pill").className = "pill"; $("pill-text").textContent = `실시간 · ${hm(d.updated)} 확인`;
+      big.className = "big"; big.innerHTML = `${d.count}<small>명</small>`;
+      const li = level(d.count), L = LEVELS[li];
+      badge.innerHTML = `<i style="background:${L.color}"></i><span>${L.name}</span>`; $("badge-sub").textContent = L.desc;
+      LEVELS.forEach((l, i) => { $("lv" + i).style.background = i === li ? l.color : l.pale; $("ln" + i).innerHTML = i === li ? `<b>${l.name} ${l.range}</b>` : `${l.name} ${l.range}`; });
+      // 막대 위 삼각형: 그 구간 안에서의 위치
+      const lo = li ? LEVELS[li - 1].max + 1 : 0, hi = L.max === Infinity ? lo + 10 : L.max + 1;
+      const frac = Math.min(0.95, Math.max(0.05, (d.count - lo + 0.5) / (hi - lo)));
+      marker.hidden = false; marker.style.left = `calc(${(li + frac) * 100 / 3}% )`;
+    } else {
+      $("pill").className = "pill bad";
+      $("pill-text").textContent = d.last_ok_at ? `확인 불가 · 마지막 ${hm(d.last_ok_at)}` : "확인 불가";
+      if (d.last_ok_at) { big.className = "big old"; big.innerHTML = `${d.last_ok_count}<small>명</small>`; }
+      else { big.className = "big na"; big.textContent = "확인 불가"; }
+      badge.innerHTML = `<i style="background:var(--faint)"></i><span>확인 불가</span>`;
+      $("badge-sub").textContent = d.last_ok_at ? "회색 숫자는 마지막으로 센 인원" : "";
+      LEVELS.forEach((l, i) => { $("lv" + i).style.background = "var(--empty)"; $("ln" + i).textContent = `${l.name} ${l.range}`; });
+      marker.hidden = true;
+    }
+    cache.now = d; renderCompare();
+  }
+
+  /** 평소(최근 30일 같은 요일·시간대)와 비교하는 문장 */
+  function renderCompare() {
+    const d = cache.now, heat = cache.heat;
+    if (!d) return;
+    if (!d.ok) {
+      $("compare").innerHTML = `${esc(d.line)}${d.last ? `<span class="muted">${esc(d.last)}</span>` : ""}<span class="muted">${esc(d.details.join(" "))}${d.note ? " " + esc(d.note) : ""}</span>`;
+      return;
+    }
+    const t = kst(d.updated), wd = t.getUTCDay(), h = t.getUTCHours();
+    const u = heat && heat.find((r) => r.key === `${wd} ${String(h).padStart(2, "0")}` && r.minutes >= 20);
+    if (!u) { $("compare").innerHTML = `평소 ${WD[wd]}요일 ${h}시 기록이 아직 충분하지 않아요.`; return; }
+    const diff = Math.round(d.count - u.avg);
+    const tail = diff === 0 ? "와 비슷해요." : diff > 0 ? `보다 ${diff}명 많아요.` : `보다 ${-diff}명 적어요.`;
+    $("compare").textContent = `평소 ${WD[wd]}요일 ${h}시(평균 ${Math.round(u.avg)}명)${tail}`;
+  }
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+  // ---------- 오늘 흐름 (10분 단위 영역 그래프) ----------
+  function renderFlow(slots) {
+    const el = $("c-flow");
+    if (!slots.length) { el.innerHTML = `<div class="empty">오늘 기록이 아직 없어요</div>`; return; }
+    const pts = slots.map((r) => ({ t: +r.key, v: r.avg, max: r.max, m: r.minutes })).sort((a, b) => a.t - b.t);
+    const today0 = Date.parse(kstDate(0) + "T00:00:00+09:00") / 1000;
+    const startH = Math.min(9, Math.floor((pts[0].t - today0) / 3600));
+    const endH = Math.min(24, Math.max(startH + 12, Math.ceil((nowSec() - today0) / 3600) + 1));
+    const t0 = today0 + startH * 3600, t1 = today0 + endH * 3600;
+    const W = Math.max(280, el.clientWidth), H = 130, m = { l: 2, r: 8, t: 10, b: 24 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const ymax = Math.max(5, ...pts.map((p) => p.v)) * 1.15;
+    const x = (t) => m.l + ((t + 300 - t0) / (t1 - t0)) * pw, y = (v) => m.t + ph - (v / ymax) * ph;
+    const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "오늘 10분 단위 인원 흐름" });
+    svg.append(S("line", { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, stroke: "var(--axis)" }));
+    // 기록이 20분 넘게 비면 선을 끊는다 (PC가 꺼져 있던 시간)
+    const runs = []; let run = [];
+    pts.forEach((p, i) => { if (i && p.t - pts[i - 1].t > 1200) { runs.push(run); run = []; } run.push(p); });
+    runs.push(run);
+    for (const r of runs) {
+      const line = r.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+      if (r.length > 1) svg.append(S("path", { d: `${line}L${x(r.at(-1).t).toFixed(1)},${m.t + ph}L${x(r[0].t).toFixed(1)},${m.t + ph}Z`, fill: "var(--blue-wash)" }));
+      svg.append(S("path", { d: line, fill: "none", stroke: "var(--blue)", "stroke-width": 2, "stroke-linejoin": "round" }));
+    }
+    const last = pts.at(-1);
+    svg.append(S("circle", { cx: x(last.t), cy: y(last.v), r: 6, fill: "var(--blue-dark)", stroke: "var(--card)", "stroke-width": 2 }));
+    for (let h = startH; h <= endH; h += 3) {
+      const tx = S("text", { x: Math.min(W - 14, Math.max(10, m.l + ((h - startH) * 3600 / (t1 - t0)) * pw)), y: H - 6, "text-anchor": "middle" });
+      tx.textContent = `${h}시`; svg.append(tx);
+    }
+    // 마우스·터치: 가장 가까운 10분 기록
+    const ov = S("rect", { x: m.l, y: m.t, width: pw, height: ph, fill: "transparent" });
+    const guide = S("line", { y1: m.t, y2: m.t + ph, stroke: "var(--axis)", "stroke-dasharray": "3 3", visibility: "hidden" });
+    svg.append(guide, ov);
+    const near = (e) => {
+      const bx = svg.getBoundingClientRect(), px = (e.clientX - bx.left) * (W / bx.width);
+      return pts.reduce((a, b) => (Math.abs(x(b.t) - px) < Math.abs(x(a.t) - px) ? b : a));
+    };
+    const on = (e) => { const p = near(e); guide.setAttribute("x1", x(p.t)); guide.setAttribute("x2", x(p.t)); guide.setAttribute("visibility", "visible");
+      showTip(e, `<span class="m">${hm(p.t)}~${hm(p.t + 600)}</span><br><b>평균 ${f1(p.v)}명</b> · 최대 ${p.max}명`); };
+    ov.setAttribute("data-hit", 1);
+    ov.addEventListener("pointermove", on); ov.addEventListener("pointerdown", on);
+    ov.addEventListener("pointerleave", () => { guide.setAttribute("visibility", "hidden"); hideTip(); });
+    el.replaceChildren(svg);
+  }
+
+  // ---------- 오른쪽 숫자 카드 ----------
+  function renderSide(slots, days) {
+    const today = combine(slots.map((r) => ({ avg: r.avg, max: r.max, minutes: r.minutes })));
+    if (today) {
+      $("today-avg").innerHTML = `${f1(today.avg)}<small>명</small>`;
+      $("today-avg-note").textContent = `${hm(+slots[0].key)}부터 지금까지`;
+      const peak = slots.reduce((a, b) => (b.max > a.max ? b : a));
+      $("today-max").innerHTML = `${peak.max}<small>명</small>`;
+      $("today-max-note").textContent = `${hm(+peak.key)} 무렵`;
+    } else {
+      $("today-avg").textContent = "-"; $("today-avg-note").textContent = "오늘 기록 없음";
+      $("today-max").textContent = "-"; $("today-max-note").textContent = "오늘 기록 없음";
+    }
+    const cut = kstDate(6), prevCut = kstDate(13);
+    const w1 = combine(days.filter((r) => r.key >= cut)), w0 = combine(days.filter((r) => r.key >= prevCut && r.key < cut));
+    $("week-avg").innerHTML = w1 ? `${f1(w1.avg)}<small>명</small>` : "-";
+    if (w1 && w0 && w0.avg > 0) {
+      const p = Math.round((w1.avg / w0.avg - 1) * 100);
+      $("week-note").textContent = p === 0 ? "지난 7일과 비슷해요" : `${p > 0 ? "▲" : "▼"} 지난 7일보다 ${Math.abs(p)}% ${p > 0 ? "많아요" : "적어요"}`;
+    } else $("week-note").textContent = w1 ? `기록 ${mins(w1.minutes)}` : "기록 없음";
+  }
+
+  // ---------- 기간별 평균 (막대 + 최대 표시) ----------
+  const keyShort = {
+    hour: (k) => `${+k.slice(11, 13)}시`, day: (k) => `${+k.slice(5, 7)}/${+k.slice(8)}`, week: (k) => `${+k.slice(5, 7)}/${+k.slice(8)}`,
+    month: (k) => `${+k.slice(5)}월`, quarter: (k) => `${k.slice(2, 4)}년 ${k.slice(-1)}분기`,
+    half: (k) => `${k.slice(2, 4)}년 ${k.endsWith("1") ? "상" : "하"}반기`, year: (k) => `${k}년`,
+  };
+  const keyLong = {
+    hour: (k) => `${+k.slice(5, 7)}월 ${+k.slice(8, 10)}일 ${+k.slice(11, 13)}시`,
+    day: (k) => `${+k.slice(5, 7)}월 ${+k.slice(8)}일 (${WD[new Date(k + "T12:00:00+09:00").getUTCDay()]})`,
+    week: (k) => `${+k.slice(5, 7)}월 ${+k.slice(8)}일 주`, month: (k) => `${k.slice(0, 4)}년 ${+k.slice(5)}월`,
+    quarter: (k) => `${k.slice(0, 4)}년 ${k.slice(-1)}분기`, half: (k) => `${k.slice(0, 4)}년 ${k.endsWith("1") ? "상" : "하"}반기`, year: (k) => `${k}년`,
+  };
+  function renderTrend(rows) {
+    const el = $("c-trend"), U = UNIT[unit];
+    $("trend-title").textContent = U.title; $("trend-range").textContent = U.range;
+    rows = rows.slice(-U.n);
+    if (!rows.length) { el.innerHTML = `<div class="empty">이 기간의 기록이 아직 없어요</div>`; $("trend-sum").innerHTML = "&nbsp;"; $("trend-table").innerHTML = ""; return; }
+    const all = combine(rows), top = rows.reduce((a, b) => (b.avg > a.avg ? b : a));
+    $("trend-sum").innerHTML = `평균 <b>${f1(all.avg)}명</b> &nbsp; 최대 <b>${all.max}명</b> &nbsp; <span class="muted">가장 붐빈 때 · </span><b>${keyLong[unit](top.key)}</b>`;
+    const W = Math.max(300, el.clientWidth), H = 240, m = { l: 28, r: 6, t: 22, b: 26 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const raw = Math.max(...rows.map((r) => r.max), 1), step = [1, 2, 5, 10, 20, 50].find((s) => raw / s <= 4) || 100;
+    const ymax = Math.ceil(raw / step) * step, y = (v) => m.t + ph - (v / ymax) * ph;
+    const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": U.title });
+    for (let v = 0; v <= ymax; v += step) {
+      svg.append(S("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)" }));
+      const t = S("text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v; svg.append(t);
+    }
+    const band = pw / rows.length, bw = Math.max(2, Math.min(36, band * 0.66)), every = Math.ceil(rows.length / Math.max(1, Math.floor(pw / 52)));
+    rows.forEach((r, i) => {
+      const cx = m.l + band * i + band / 2, x0 = cx - bw / 2, top = y(r.avg), last = i === rows.length - 1;
+      const rr = Math.min(4, bw / 2, m.t + ph - top);
+      svg.append(S("path", { d: `M${x0},${m.t + ph}V${top + rr}Q${x0},${top} ${x0 + rr},${top}H${x0 + bw - rr}Q${x0 + bw},${top} ${x0 + bw},${top + rr}V${m.t + ph}Z`,
+        fill: last ? "var(--blue-dark)" : "var(--blue)" }));
+      svg.append(S("line", { x1: cx - bw / 2 - 2, x2: cx + bw / 2 + 2, y1: y(r.max), y2: y(r.max), stroke: "var(--ink)", "stroke-width": 2.5, "stroke-linecap": "round" }));
+      if (last) { const t = S("text", { x: cx, y: y(r.max) - 7, "text-anchor": "middle", class: "val" }); t.textContent = f1(r.avg); svg.append(t); }
+      if ((rows.length - 1 - i) % every === 0) { const t = S("text", { x: cx, y: H - 7, "text-anchor": "middle" }); t.textContent = keyShort[unit](r.key); svg.append(t); }
+      const hr = S("rect", { x: m.l + band * i, y: m.t, width: band, height: ph, fill: "transparent" });
+      hit(hr, `<span class="m">${keyLong[unit](r.key)}</span><br><b>평균 ${f1(r.avg)}명</b> · 최대 ${r.max}명<br><span class="m">기록 ${mins(r.minutes)}</span>`);
+      svg.append(hr);
+    });
+    el.replaceChildren(svg);
+    $("trend-table").innerHTML = `<table><thead><tr><th>기간</th><th>평균</th><th>최대</th><th>기록 시간</th><th>카메라 끊김</th></tr></thead><tbody>${
+      rows.slice().reverse().map((r) => `<tr><td>${keyLong[unit](r.key)}</td><td>${f1(r.avg)}명</td><td>${r.max}명</td><td>${mins(r.minutes)}</td><td>${
+        r.down ? "약 " + mins(Math.max(1, Math.round(r.down * 15 / 60))) : "-"}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  // ---------- 요일 × 시간대 ----------
+  function hourOrder(hours) {   // 기록 없는 가장 긴 구간(새벽)을 끝으로 보낸다
+    const hs = [...new Set(hours)].sort((a, b) => a - b);
+    if (!hs.length) return [];
+    let start = hs[0], gap = -1;
+    hs.forEach((h, i) => { const g = (hs[(i + 1) % hs.length] - h + 24) % 24 || 24; if (g > gap) { gap = g; start = hs[(i + 1) % hs.length]; } });
+    return Array.from({ length: hs.length === 1 ? 1 : 25 - gap }, (_, i) => (start + i) % 24);
+  }
+  function renderHeat(rows) {
+    const el = $("c-heat");
+    if (!rows.length) { el.innerHTML = `<div class="empty">기록이 쌓이면 요일·시간대별로 보여 드려요</div>`; $("ramp-legend").hidden = $("insights").hidden = true; return; }
+    const map = new Map(rows.map((r) => [r.key, r])), cols = hourOrder(rows.map((r) => +r.key.slice(2)));
+    const vals = rows.map((r) => r.avg), lo = Math.min(...vals), hi = Math.max(...vals);
+    const color = (v) => RAMP[hi > lo ? Math.round(((v - lo) / (hi - lo)) * (RAMP.length - 1)) : 3];
+    const box = el.parentElement.clientWidth, l = 26, t = 20;
+    const cw = Math.max(14, Math.min(60, Math.floor((box - l) / cols.length))), ch = 30, gap = cw < 24 ? 3 : 4;
+    const W = l + cw * cols.length, H = t + ch * 7;
+    const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "요일과 시간대별 평균 인원" });
+    cols.forEach((h, ci) => { if (h % 3 === 0) { const tx = S("text", { x: l + ci * cw + cw / 2, y: 12, "text-anchor": "middle" }); tx.textContent = h; svg.append(tx); } });
+    WD_ORDER.forEach((wd, ri) => {
+      const ty = S("text", { x: 0, y: t + ri * ch + ch / 2 + 4 }); ty.textContent = WD[wd]; svg.append(ty);
+      cols.forEach((h, ci) => {
+        const r = map.get(`${wd} ${String(h).padStart(2, "0")}`);
+        const c = S("rect", { x: l + ci * cw + gap / 2, y: t + ri * ch + gap / 2, width: cw - gap, height: ch - gap, rx: Math.min(6, cw / 4), fill: r ? color(r.avg) : "var(--empty)" });
+        hit(c, r ? `<span class="m">${WD[wd]}요일 ${h}시대</span><br><b>평균 ${f1(r.avg)}명</b> · 최대 ${r.max}명<br><span class="m">기록 ${mins(r.minutes)}</span>`
+                 : `<span class="m">${WD[wd]}요일 ${h}시대</span><br>기록 없음`);
+        svg.append(c);
+      });
+    });
+    el.replaceChildren(svg);
+    $("ramp-legend").hidden = false; $("ramp-lo").textContent = `한산 ${f1(lo)}명`; $("ramp-hi").textContent = `붐빔 ${f1(hi)}명`;
+    const solid = rows.filter((r) => r.minutes >= 20);   // 기록이 너무 짧은 칸은 제외
+    if (solid.length >= 2) {
+      const a = solid.reduce((x, y) => (y.avg < x.avg ? y : x)), b = solid.reduce((x, y) => (y.avg > x.avg ? y : x));
+      const nm = (r) => `${WD[+r.key[0]]}요일 ${+r.key.slice(2)}시`;
+      $("ins-lo").textContent = nm(a); $("ins-lo-s").textContent = `평균 ${f1(a.avg)}명`;
+      $("ins-hi").textContent = nm(b); $("ins-hi-s").textContent = `평균 ${f1(b.avg)}명`;
+      $("insights").hidden = false;
+    } else $("insights").hidden = true;
+  }
+
+  // ---------- 불러오기 ----------
+  async function loadNow() { try { renderNow(await get("/now.json")); } catch { $("pill-text").textContent = "서버에 연결할 수 없음"; } }
+  async function loadTrend() {
+    const U = UNIT[unit];
+    try { cache.trend = await stats(unit, U.days ? kstDate(U.days - 1) : "2020-01-01", kstDate(0)); renderTrend(cache.trend); }
+    catch { $("c-trend").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
+  }
+  async function loadStats() {
+    try {
+      let slots, heat, days;
+      if (ADMIN) {
+        [slots, days, heat] = await Promise.all([
+          stats("slot", kstDate(0), kstDate(0)), stats("day", kstDate(13), kstDate(0)), stats("weekday_hour", kstDate(29), kstDate(0)),
+        ]);
+      } else {
+        const p = await get("/public.json");   // 회원용: 오늘 흐름과 최근 30일 요일×시간대만
+        slots = ok(p.today); heat = ok(p.heat);
+      }
+      cache.slots = slots; cache.heat = heat;
+      renderFlow(slots); renderHeat(heat); renderCompare();
+      if (ADMIN) renderSide(slots, days);
+    } catch { $("c-flow").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
+  }
+
+  const seg = $("seg");
+  const mark = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.u === unit)));
+  seg.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; unit = b.dataset.u; mark(); loadTrend(); });
+  mark();
+  $("table-btn").addEventListener("click", () => {
+    showTable = !showTable; $("trend-table").hidden = !showTable;
+    $("table-btn").textContent = showTable ? "그래프만 보기" : "표로 보기"; $("table-btn").setAttribute("aria-expanded", showTable);
+  });
+  let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => {
+    if (cache.slots) renderFlow(cache.slots); if (cache.trend) renderTrend(cache.trend); if (cache.heat) renderHeat(cache.heat); }, 150); });
+
+  if (ADMIN) $("admin-links").innerHTML = ` · <a href="/">회원용 화면</a> · <a href="/card">숫자 카드</a>`;
+  loadNow(); loadStats(); if (ADMIN) loadTrend();
+  setInterval(loadNow, 30000);                                              // 지금 인원: 30초마다
+  setInterval(() => { loadStats(); if (ADMIN) loadTrend(); }, 300000);      // 그래프: 5분마다 (무료 요청 한도)
+})();
+</script>
+</body>
+</html>
