@@ -28,11 +28,12 @@
 | `person_counter.py` | 본 프로그램 (한 파일) |
 | `requirements.txt` | 필요한 Python 패키지 목록 |
 | `config.example.json` | 설정 예시. `config.json`으로 복사해서 고쳐 씀 |
-| `web/index.html` | 휴대폰 페이지 (5초마다 갱신, 2분 넘게 갱신 없으면 "확인 불가") |
+| `web/index.html` | 인원 페이지 (15초마다 갱신, 2분 넘게 갱신 없으면 "확인 불가"). 탁구장 PC와 Cloudflare가 같이 씀 |
 | `setup.bat` | Windows 설치 (가상환경 만들기, 패키지 설치, `config.json` 만들기) |
 | `run.bat` | Windows에서 창 없이 실행 |
 | `show.bat` | Windows에서 영상 창을 띄워 실행 (녹색 상자, 시각, 현재 인원) |
 | `install_task.ps1` | 부팅 시 자동 실행 등록 (작업 스케줄러) |
+| `worker/` | 인터넷의 받는 서버 (Cloudflare Workers + D1). 아래 "홈페이지 연동" 참고 |
 | `docs/example.jpg` | README 예시 그림 (얼굴 모자이크) |
 
 실행하면 `count.json`, `logs/person_counter.log`(1MB×4개까지만 보관), 모델 파일(`yolo11m.pt`)이 생깁니다.
@@ -180,14 +181,91 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - `status`: `ok`(정상), `disconnected`(녹화기 연결 끊김, `count`는 `null`), `starting`(시작 중)
 - `updated`: 유닉스 시각(초)
 
-## 홈페이지 연동
+## 홈페이지 연동 (Cloudflare Workers + D1)
 
-탁구장 PC에 외부 접속 포트를 열지 않습니다. 대신 PC가 홈페이지 서버로 숫자만 보냅니다.
+탁구장 PC에 외부 접속 포트를 열지 않습니다. 대신 PC가 인터넷의 작은 서버(Cloudflare Worker)로 숫자만 보내고, 사람들은 그 서버에서 인원을 봅니다. 받은 숫자는 10분 단위로 모아 D1 데이터베이스에 저장하므로, 나중에 주·월·분기·반기·년 단위로 분석할 수 있습니다.
 
-- `api_url`을 채우면 `post_every`초마다 위 JSON을 `POST`로 보냅니다. 연결이 끊기면 주기와 관계없이 바로 보냅니다.
-- `api_token`이 있으면 `Authorization: Bearer <토큰>` 헤더를 붙입니다.
-- 받는 쪽은 마지막으로 받은 JSON을 저장해 두고 같은 형식으로 내보내면 됩니다. 그러면 `web/index.html`을 그대로 쓸 수 있습니다 (파일 안의 `SRC` 주소만 수정).
-- 받는 쪽 구현은 홈페이지 종류(워드프레스, 직접 만든 서버, 외부 서비스)에 따라 다르며, 아직 만들지 않았습니다.
+```
+[탁구장 PC] ──15초마다 HTTPS POST (숫자 + 토큰)──▶ [Cloudflare Worker] ──▶ D1 (latest, slots)
+                                                           ◀── 휴대폰·홈페이지 (/, /count.json, /stats.json)
+```
+
+| 주소 | 누가 | 내용 |
+|---|---|---|
+| `POST /api/count` | 탁구장 PC만 (`Authorization: Bearer <토큰>`) | 인원 숫자 보내기 |
+| `GET /` | 누구나 | 인원 페이지 (`web/index.html`과 같음) |
+| `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
+| `GET /stats.json` | 누구나 | 기간별 평균·최대 인원 (아래 "통계") |
+| `GET /healthz` | 누구나 | 서버 상태 확인 |
+
+- 갱신 시각은 서버가 받은 시각으로 기록합니다. 2분 넘게 소식이 없으면 페이지에 "확인 불가"로 나옵니다.
+- 토큰이 틀리면 거절하고(401), 인원이 0~200 정수가 아니거나 형식이 틀린 값도 거절합니다(400).
+- 코드는 `worker/src/index.js`, 표 구조는 `worker/schema.sql`, 설정은 `worker/wrangler.toml`입니다.
+
+### 무료 한도 (Cloudflare Workers Free)
+
+| 항목 | 무료 한도 (하루, 매일 오전 9시 초기화) | 이 프로그램 |
+|---|---|---|
+| 요청 | 10만 번 | PC 약 5,800번 + 페이지 1시간 열어 두면 240번 |
+| D1 쓰기 | 10만 줄 | 약 1.2만 줄 |
+| D1 읽기 | 500만 줄 | 1년 치 통계도 수만 줄 |
+
+요청 한도를 넘으면 그날 남은 시간 동안 PC 전송도 막히므로, 인원 페이지는 15초마다만 새로 읽습니다.
+KV(Workers KV)는 무료 쓰기가 하루 1,000번뿐이라 쓰지 않습니다.
+
+### 서버 배포 (처음 한 번, Mac에서)
+
+Cloudflare 계정(무료)과 Node.js가 필요합니다. 아래는 모두 `worker` 폴더에서 실행합니다.
+
+```bash
+cd worker
+npm install                                   # 배포 도구(wrangler) 설치
+npx wrangler login                            # 브라우저에서 승인 (터미널 앱에서 직접)
+npx wrangler d1 create pingpong-count         # 나오는 database_id를 wrangler.toml에 붙여 넣기
+npx wrangler d1 execute pingpong-count --remote --file schema.sql   # 표 만들기
+npx wrangler secret put API_TOKEN             # 토큰 입력 (아래에서 만든 값)
+npx wrangler deploy                           # 배포 → https://pingpong-count.<계정>.workers.dev
+```
+
+토큰은 `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`로 만듭니다. 서버 코드를 고친 뒤에는 `npx wrangler deploy`만 다시 실행합니다.
+실시간 로그는 `npx wrangler tail`로 봅니다.
+
+**이 Mac에서 시험**: `worker/.dev.vars`에 `API_TOKEN=test-token`을 쓰고
+`npx wrangler d1 execute pingpong-count --local --file schema.sql` 후 `npx wrangler dev`를 실행하면 `http://localhost:8787`에서 같은 서버가 돌아갑니다.
+
+### 탁구장 PC 설정
+
+`config.json`에 아래 두 줄을 넣고 프로그램을 다시 시작합니다.
+
+```json
+"api_url": "https://pingpong-count.<계정>.workers.dev/api/count",
+"api_token": "<토큰>"
+```
+
+상태가 바뀌면(연결, 끊김) 바로, 그 밖에는 `post_every`(15초)마다 보냅니다. 전송에 실패하면 로그에 `전송 실패`가 남고 다음 주기에 다시 보냅니다.
+
+### 통계 (`/stats.json`)
+
+`/stats.json?unit=<단위>&from=YYYY-MM-DD&to=YYYY-MM-DD` (날짜는 한국 날짜, 생략하면 최근 90일)
+
+| unit | 묶는 기준 | key 예시 |
+|---|---|---|
+| `hour` | 시간 | `2026-12-06 17:00` |
+| `day` | 날짜 | `2026-12-06` |
+| `week` | 주 (월요일 날짜) | `2026-11-30` |
+| `month` / `quarter` / `half` / `year` | 월 / 분기 / 반기 / 년 | `2026-12` / `2026-Q4` / `2026-H2` / `2026` |
+| `weekday_hour` | 요일(0=일요일) × 시간 | `6 19` (토요일 19시) |
+
+각 줄: `avg`(평균 인원), `max`(최대), `minutes`(데이터가 있던 시간, 분), `down`(카메라 끊김 보고 수).
+PC가 꺼져 있던 시간은 기록이 없으므로 평균에 0명으로 섞이지 않습니다.
+
+예: `https://pingpong-count.<계정>.workers.dev/stats.json?unit=weekday_hour&from=2027-01-01` → 요일·시간대별로 언제 붐비는지
+
+### 홈페이지에 보여 주기
+
+1. **링크**: "지금 탁구장 인원 보기" 버튼으로 Worker 주소를 엽니다.
+2. **끼워 넣기**: `<iframe src="https://pingpong-count.<계정>.workers.dev" width="360" height="260" style="border:0"></iframe>`
+3. **숫자만**: 홈페이지 스크립트에서 `fetch(".../count.json")`으로 읽어 원하는 모양으로 표시합니다. `updated`가 2분보다 오래됐으면 "확인 불가"로 보여 줍니다.
 
 ## 문제 해결
 

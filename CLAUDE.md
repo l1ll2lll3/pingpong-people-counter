@@ -16,7 +16,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **인원 집계 방식은 중앙값으로 확정했다 (사용자 결정, 2026-12-06).** 실제 2명일 때 같은 검출 결과로 7분간(245장) 비교했다. 중앙값(30초 창)은 100% 2명으로 맞혔다. ByteTrack은 평균 +2.8명(최대 10명)으로 셌다. 몇 초 간격 프레임에서는 빠르게 움직이는 선수를 놓치고 새 추적을 만들기 때문이다. 자리 기억(45초 유지)은 평균 +0.8명이었다. 추적 계열은 다시 시도하지 말 것. ByteTrack을 불러올 때 ultralytics가 `lap`을 자동 설치했지만, 쓰지 않으므로 requirements에는 넣지 않았다.
 - 정확도: 기본값은 yolo11m + imgsz 1920(원본 그대로, 2026-12-06 사용자 결정) + conf 0.4 + interval 5초(2026-12-06 사용자 결정)이다 (같은 날 s에서 m으로 바꿈. 사람이 적을 때는 s·m·x가 중앙값 기준 97~100%로 비슷했고, x는 붐빌 때도 m보다 낫지 않으면서 5배 느렸다). 5~6명이 있던 시점에 yolo11n(640이든 960이든)은 유리 칸막이 뒤 사람을 놓쳐 2~4명으로 셌고, yolo11s 960은 4~6명(중앙값 5.5)으로 셌다. 남은 문제는 세 가지다. 붙어 선 사람이 한 상자로 합쳐지고, 허리를 숙인 사람을 놓치며, 왼쪽 유리 안의 형체(0.46~0.55)가 반사인지 실제 사람인지 사용자 확인이 필요하다. 반사라면 제외 영역 설정이 필요하다.
 - **보류(사용자 요청)**: 끊김·멈춤 후 재연결 테스트와 장시간 메모리 테스트. 중간까지의 결과는 이렇다. 연결이 끊기면 약 8초 만에 감지해 `disconnected`로 쓰고 10초마다 재연결을 시도했다. 메모리는 4분 동안 약 520MB로 일정했다. 재연결 성공, 멈춤 감지(15초 기준), 장시간 메모리는 아직 확인하지 않았다. 테스트 방법은 로컬 TCP 중계 서버를 두고 `PC_RTSP_URL=rtsp://127.0.0.1:<port>/live_04`로 실행한 뒤, 중계 서버를 죽이거나 전달을 멈추는 것이다.
-- 아직 안 한 것: Windows 실제 설치와 CPU 측정, 홈페이지 받는 쪽 구현(홈페이지 종류 미정).
+- 받는 서버는 Cloudflare Workers + D1으로 정했다(사용자 결정 2026-12-06; fly.io는 로그인한 계정이 체험 종료라 카드가 필요해서 제외). 주소는 `https://pingpong-count.hongjeme.workers.dev`, 코드는 `worker/`(src/index.js, schema.sql, wrangler.toml)다. D1에는 `latest`(지금 값 1줄)와 `slots`(10분 단위 n/sum/max/min/down)를 두고, `/stats.json?unit=hour|day|week|month|quarter|half|year|weekday_hour`로 한국 시간 기준 집계를 낸다. 토큰은 Worker secret `API_TOKEN`과 `config.json`의 `api_token`에 같은 값으로 들어 있다(출력하지 말 것). KV는 무료 쓰기가 하루 1,000번이라 쓰지 말 것. 무료 요청 한도(하루 10만)를 넘지 않게 인원 페이지는 15초마다 읽는다.
+- Cloudflare는 Python 기본 User-Agent(`Python-urllib`)를 403(error 1010)으로 막는다. 그래서 `Poster`가 `User-Agent: PingPongPeopleCounter/1.0`을 붙인다.
+- 시작 직후 30초 동안은 프레임이 없어도 `disconnected`가 아니라 `starting`으로 둔다(재시작마다 통계에 가짜 끊김이 쌓이지 않게).
+- 아직 안 한 것: Windows 실제 설치와 CPU 측정, `/stats` 그래프 페이지, 홈페이지에 붙이기(링크·iframe·스크립트 중 선택).
 
 ## 환경
 
@@ -44,7 +47,7 @@ uv venv --python 3.12 .venv && VIRTUAL_ENV=.venv uv pip install -r requirements.
 - 시작할 때 `os.chdir(BASE)`를 한다. 작업 스케줄러는 System32에서 실행하므로, 상대경로(모델, count.json, logs)를 모두 스크립트 폴더 기준으로 맞추기 위해서다.
 - `OPENCV_FFMPEG_CAPTURE_OPTIONS=rtsp_transport;tcp`는 **`import cv2`보다 먼저** 설정해야 효과가 있다.
 - 로그 두 종류: `counter`(콘솔과 `logs/`의 회전 파일)와 `counter.tick`(매초 인원 출력, 콘솔 전용, `--quiet`로 끔). RTSP 주소는 `mask_url`로 비밀번호를 가린 뒤 기록한다.
-- `State`가 `count.json`(`{"count","status","updated"}`)을 쓰고, 내장 웹서버 스레드가 같은 값을 읽는다. 웹서버는 `/`(web/index.html)와 `/count.json`만 내보낸다. `Poster`는 별도 스레드로 POST를 보내서 분석 루프를 막지 않는다.
+- `State`가 `count.json`(`{"count","status","updated"}`)을 쓰고, 내장 웹서버 스레드가 같은 값을 읽는다. 웹서버는 `/`(web/index.html)와 `/count.json`만 내보낸다. `web/index.html`은 Cloudflare Worker도 같이 쓴다. `Poster`는 별도 스레드로 POST를 보내서 분석 루프를 막지 않는다.
 - 영상 받기는 `FrameReader` 스레드가 맡는다. 여기서 `grab()`을 쉬지 않고 불러 녹화기 연결과 재연결(열기 실패 시 10초, 끊긴 뒤 5초)을 관리한다. `grab()`이 30회 연속 실패하거나 15초 동안 성공이 없으면 끊긴 것으로 본다. 분석 루프는 `interval`마다 `reader.get()`으로 최신 프레임 한 장을 요청하고, 이때만 `retrieve()`(이미지 변환)를 한다.
 - 분석은 `count_loop` 스레드에서 한다. `--show`이면 메인 스레드가 `show_window`로 영상 창을 그린다(macOS는 창을 메인 스레드에서만 그릴 수 있다). 이때 `FrameReader(keep_latest=True)`가 모든 장면을 이미지로 바꿔 `latest()`로 내준다. 녹색 상자는 마지막 분석 결과이고, 한글은 PIL로 위쪽 띠에만 그린다(글꼴은 `FONT_CANDIDATES`: Windows 맑은 고딕, Mac 애플 SD 고딕). 창 제목은 Windows에서 깨지지 않게 영어로 둔다. 분석 스레드가 예외로 죽으면 `os._exit(1)`로 끝내서 작업 스케줄러가 다시 시작하게 한다. 포트 8080이 이미 쓰이고 있으면 휴대폰 페이지 없이 계속 센다.
 - **받기와 분석을 합치지 말 것.** 분석하는 동안 `grab()`을 멈추면 녹화기가 연결을 끊는다(2026-12-06 실측: 한 장에 2~3초 걸리는 분석이면 2장 뒤 끊김, 분리한 뒤에는 60초 동안 끊김 0회).

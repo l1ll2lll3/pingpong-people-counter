@@ -55,7 +55,11 @@
     } else {
       num.className = "num na";
       num.textContent = "확인 불가";
-      $("meta").textContent = d.status === "starting" ? "프로그램 시작 중" : "카메라 연결 확인 중";
+      $("meta").textContent =
+        d.status === "starting" ? "프로그램 시작 중" :
+        d.status === "disconnected" ? "카메라 연결 확인 중" :
+        d.status === "nodata" ? "탁구장 PC 소식 기다리는 중" :
+        "탁구장 PC 소식 없음 (" + ago(age) + " 마지막 갱신)";
     }
     $("dot").className = ok ? "dot" : "dot bad";
   }
@@ -71,7 +75,7 @@
   }
 
   load();
-  setInterval(load, 5000);
+  setInterval(load, 15000);   // 15초마다 (Cloudflare 무료 요청 한도 고려)
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 </script>
 </body>

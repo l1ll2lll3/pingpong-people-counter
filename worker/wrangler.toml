@@ -1,0 +1,21 @@
+# 탁구장 인원 받는 서버 (Cloudflare Workers + D1)
+name = "pingpong-count"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+# web/index.html(인원 페이지)을 Worker 안에 글자로 넣는다
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pingpong-count"
+# `npx wrangler d1 create pingpong-count`가 알려 주는 id로 바꾼다
+database_id = "da843dbe-9ebd-4451-9f82-d858535d8d44"
+
+# 토큰은 여기 쓰지 않는다: npx wrangler secret put API_TOKEN  (이 Mac 시험은 .dev.vars)
+
+workers_dev = true
+preview_urls = false   # 미리보기 주소는 쓰지 않음

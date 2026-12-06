@@ -157,6 +157,8 @@ class Poster:
             payload = self.q.get()
             req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), method="POST")
             req.add_header("Content-Type", "application/json")
+            # Cloudflare는 기본 이름표(Python-urllib)를 봇으로 보고 403(error 1010)으로 막는다
+            req.add_header("User-Agent", "PingPongPeopleCounter/1.0")
             if self.token:
                 req.add_header("Authorization", f"Bearer {self.token}")
             try:
@@ -416,6 +418,7 @@ def main():
     view_lock = threading.Lock()
 
     def count_loop():
+        started = time.time()
         recent = deque(maxlen=smooth_n)
         next_t = time.time()
         while True:
@@ -426,6 +429,10 @@ def main():
 
             frame = reader.get(timeout=5)
             if frame is None:
+                # 시작 직후 카메라에 연결되는 몇 초 동안은 '끊김'이 아니라 '시작 중'으로 둔다
+                # (재시작할 때마다 끊김 기록이 통계에 쌓이지 않게)
+                if last_status == "starting" and time.time() - started < 30:
+                    continue
                 if last_status != "disconnected":
                     publish(None, "disconnected")
                     recent.clear()  # 다시 연결되면 예전 값과 섞지 않음
