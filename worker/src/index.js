@@ -121,6 +121,8 @@ async function current(env) {
 
 // ---------- 사람이 읽는 문장 ----------
 const STALE_SEC = 120;   // 2분 넘게 소식이 없으면 "확인할 수 없음"
+const PAGE_REFRESH_SEC = 30;   // 문장 페이지 새로고침 주기 (사용자 요청)
+const POST_EVERY_SEC = 15;     // 탁구장 PC 전송 주기 (config.json의 post_every)
 
 /** UTC 초 → 한국 시각 글자. 오늘이면 "17:45", 아니면 "12월 5일 17:45" */
 function kstTime(sec) {
@@ -142,7 +144,7 @@ async function sentence(env) {
     const line = row.count === 0
       ? `현재(${t}) ${place}엔 회원이 없는 것으로 보입니다.`
       : `현재(${t}) ${place}엔 대략 ${row.count}명의 회원이 있습니다.`;
-    return { ok: true, line, sub: "카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있습니다." };
+    return { ok: true, line, age: nowSec - row.updated, sub: "카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있습니다." };
   }
   const why = row.status === "disconnected" ? "카메라 연결이 끊겨" : "탁구장 PC가 꺼져 있거나 인터넷이 끊겨";
   return { ok: false, line: `지금은 ${place} 인원을 확인할 수 없습니다.`, sub: `${why} 확인할 수 없습니다. (마지막 확인: ${kstTime(row.updated)})` };
@@ -157,7 +159,7 @@ async function sentencePage(env) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="60">
+<meta http-equiv="refresh" content="${PAGE_REFRESH_SEC}">
 <title>${place} 현재 인원</title>
 <meta property="og:title" content="${place} 현재 인원">
 <meta property="og:description" content="${esc(s.line)}">
@@ -169,6 +171,7 @@ async function sentencePage(env) {
          font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; padding:24px; box-sizing:border-box; }
   main { max-width:640px; }
   p.line { font-size:clamp(22px, 5.5vw, 34px); line-height:1.5; font-weight:600; margin:0 0 16px; word-break:keep-all; }
+  p.age { font-size:16px; line-height:1.6; margin:0 0 8px; word-break:keep-all; }
   p.sub { font-size:15px; color:var(--sub); line-height:1.6; margin:0 0 28px; word-break:keep-all; }
   nav { font-size:14px; display:flex; gap:18px; }
   a { color:var(--link); text-decoration:none; }
@@ -177,9 +180,15 @@ async function sentencePage(env) {
 <body>
 <main>
   <p class="line">${esc(s.line)}</p>
-  <p class="sub">${esc(s.sub)}</p>
+  ${s.ok ? `<p class="age">약 <b id="age">${s.age}</b>초 전에 받은 숫자입니다. (최대 약 ${POST_EVERY_SEC + PAGE_REFRESH_SEC}초 전 숫자)</p>` : ""}
+  <p class="sub">${s.ok ? `숫자는 ${POST_EVERY_SEC}초마다 들어오고, 이 페이지는 ${PAGE_REFRESH_SEC}초마다 새로고침됩니다. ` : ""}${esc(s.sub)}</p>
   <nav><a href="/stats">요일·시간대 통계 보기</a><a href="/card">숫자로 크게 보기</a></nav>
 </main>
+${s.ok ? `<script>
+  // 열어 둔 동안에도 '몇 초 전'이 올라가게 (서버가 계산한 값 + 페이지를 연 뒤 지난 시간)
+  const base = ${s.age}, opened = Date.now(), el = document.getElementById("age");
+  setInterval(() => { el.textContent = base + Math.floor((Date.now() - opened) / 1000); }, 1000);
+</script>` : ""}
 </body>
 </html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
