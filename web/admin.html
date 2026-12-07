@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko" data-page="admin">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>홍제미탁구장 인원 (관계자)</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="탁구장 인원">
+<meta name="robots" content="noindex">
+<script>
+  // 색 모드 (?theme=light|dark로 고정 가능)
+  (function () {
+    var q = new URLSearchParams(location.search).get("theme");
+    if (q ? q === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");
+  })();
+</script>
+<link rel="stylesheet" href="/dash.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="place">홍제미탁구장</h1>
+      <div class="date" id="date">현재 인원</div>
+    </div>
+    <div class="pill bad" id="pill"><i></i><span id="pill-text">불러오는 중</span></div>
+  </header>
+
+  <section class="card" id="check-card">
+    <div class="sec-head"><div><h2>점검</h2><div class="label">카메라부터 서버까지, 어디가 문제인지</div></div></div>
+    <div class="chain" id="chain"></div>
+    <div class="cause" id="cause">불러오는 중</div>
+    <div class="action" id="action"></div>
+    <div class="diag" id="diag"></div>
+    <ul class="events" id="events"></ul>
+  </section>
+
+  <div class="grid-top">
+    <section class="card">
+      <div class="label">지금 탁구장에 있는 사람</div>
+      <div class="now-row">
+        <div class="big na" id="big">-</div>
+        <div class="badge-box">
+          <div class="badge" id="badge"><i></i><span>-</span></div>
+          <div class="badge-sub" id="badge-sub">&nbsp;</div>
+        </div>
+      </div>
+      <div class="level" id="level">
+        <div class="marker" id="marker" hidden></div>
+        <div class="bars"><span id="lv0"></span><span id="lv1"></span><span id="lv2"></span></div>
+        <div class="names"><span id="ln0">한산 0~4명</span><span id="ln1">보통 5~9명</span><span id="ln2">붐빔 10명~</span></div>
+      </div>
+      <p class="compare" id="compare">&nbsp;</p>
+      <div class="flow-head"><b>오늘 흐름</b><span class="basis"><span id="basis">10분 단위 기록</span><button class="btn" id="refresh">통계 새로고침</button></span></div>
+      <div class="chart" id="c-flow"></div>
+    </section>
+
+    <div class="side">
+      <section class="card stat"><div class="label">오늘 평균</div><div class="value" id="today-avg">-</div><div class="note" id="today-avg-note">&nbsp;</div></section>
+      <section class="card stat"><div class="label">오늘 최대</div><div class="value" id="today-max">-</div><div class="note" id="today-max-note">&nbsp;</div></section>
+      <section class="card stat"><div class="label">최근 7일 평균</div><div class="value" id="week-avg">-</div><div class="note" id="week-note">&nbsp;</div></section>
+    </div>
+  </div>
+
+  <section class="card mt" id="trend-card">
+    <div class="sec-head">
+      <div><h2 id="trend-title">일별 평균 인원</h2><div class="label" id="trend-range">최근 14일</div></div>
+      <button class="btn" id="table-btn" aria-expanded="false">표로 보기</button>
+    </div>
+    <div class="seg" id="seg">
+      <button data-u="hour">시간</button><button data-u="day">일</button><button data-u="week">주</button><button data-u="month">월</button>
+      <button data-u="quarter">분기</button><button data-u="half">반기</button><button data-u="year">년</button>
+    </div>
+    <div class="summary">
+      <div id="trend-sum">&nbsp;</div>
+      <div class="legend"><span><span class="sq"></span>평균 인원</span><span><span class="dash"></span>최대 인원</span></div>
+    </div>
+    <div class="chart" id="c-trend"></div>
+    <div id="trend-table" hidden></div>
+  </section>
+
+  <section class="card mt">
+    <div class="sec-head"><div><h2>언제 붐비나요?</h2><div class="label">최근 30일 · 요일 × 시간대별 평균 인원</div></div></div>
+    <div class="heat-wrap"><div class="chart" id="c-heat"></div></div>
+    <div class="ramp-legend" id="ramp-legend" hidden><span id="ramp-lo"></span><span class="bar"></span><span id="ramp-hi"></span></div>
+    <div class="insights" id="insights" hidden>
+      <div class="insight"><div class="k">가장 한산한 시간대</div><div class="v" id="ins-lo">-</div><div class="s" id="ins-lo-s"></div></div>
+      <div class="insight"><div class="k">가장 붐비는 시간대</div><div class="v" id="ins-hi">-</div><div class="s" id="ins-hi-s"></div></div>
+    </div>
+  </section>
+
+  <footer>
+    10분마다 기록한 현재 인원으로 계산한 값이에요. 탁구장에 다녀간 사람 수가 아니라, 그 시간대에 탁구장에 있던 평균·최대 인원이에요.
+    탁구장 PC가 꺼져 있던 시간은 평균에 넣지 않아요. 시간은 한국 시간 기준이에요.
+    카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있어요.
+    지금 인원과 점검 칸은 보고 있는 동안 30초마다 새로 받고 10분 뒤 멈춰요. 통계는 열 때(또는 통계 새로고침을 누를 때) 한 번만 받아요.
+    · <a href="/">회원 첫 화면</a> · <a href="/stats">회원 통계</a> · <a href="/now">문장</a> · <a href="/card">숫자 카드</a>
+  </footer>
+</div>
+<div id="tip"></div>
+
+<script src="/dash.js"></script>
+</body>
+</html>

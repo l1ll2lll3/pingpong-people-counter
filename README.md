@@ -28,12 +28,19 @@
 | `person_counter.py` | 본 프로그램 (한 파일) |
 | `requirements.txt` | 필요한 Python 패키지 목록 |
 | `config.example.json` | 설정 예시. `config.json`으로 복사해서 고쳐 씀 |
-| `web/dashboard.html` | 대시보드 페이지 (Cloudflare의 `/` 회원용, `/admin/` 관계자용) |
-| `web/index.html` | 인원 페이지 (15초마다 갱신, 2분 넘게 갱신 없으면 "확인 불가"). 탁구장 PC와 Cloudflare가 같이 씀 |
+| `web/index.html` | 회원 첫 화면 `/` (지금 인원·혼잡도·평소 비교). 보고 있는 동안 30초마다, 10분 뒤 멈춤 |
+| `web/stats.html` | 회원 통계 `/stats` (오늘 흐름, 요일×시간대). 열 때 한 번만 받음 |
+| `web/admin.html` | 관계자 화면 `/admin/` (점검, 기간별 통계). 비밀번호를 거쳐 Worker가 내보냄 |
+| `web/dash.css`, `web/dash.js` | 위 세 화면이 같이 쓰는 모양과 동작 |
+| `web/card.html` | 숫자 카드. 탁구장 PC 내장 페이지(`:8080`, 15초마다 계속)와 Cloudflare `/card`(30초마다, 10분 뒤 멈춤)가 같이 씀 |
+| `web/sw.js`, `web/manifest.webmanifest`, `web/icons/` | 홈 화면 앱(PWA). `web/`는 Cloudflare 정적 파일로 나감 (`.assetsignore`, `_headers`) |
 | `setup.bat` | Windows 설치 (가상환경 만들기, 패키지 설치, `config.json` 만들기) |
 | `run.bat` | Windows에서 창 없이 실행 |
 | `show.bat` | Windows에서 영상 창을 띄워 실행 (녹색 상자, 시각, 현재 인원) |
 | `install_task.ps1` | 부팅 시 자동 실행 등록 (작업 스케줄러) |
+| `docs/TUTORIAL.md` | `person_counter.py` 따라 읽기: 라이브러리, YOLO 모델, 구조와 설계 이유 |
+| `docs/SCREENS.md` | 회원·관계자 화면의 숫자·그래프·문구가 각각 무엇인지 |
+| `docs/TEST.md` | 고장 상황별 동작, 회원·관계자 안내 문구, 시험 방법과 결과 |
 | `worker/` | 인터넷의 받는 서버 (Cloudflare Workers + D1). 아래 "홈페이지 연동" 참고 |
 | `docs/example.jpg` | README 예시 그림 (얼굴 모자이크) |
 
@@ -165,6 +172,8 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `post_every` | `15` | 홈페이지 전송 주기(초) |
 | `output_json` | `count.json` | 숫자를 쓰는 파일 |
 | `log_file` | `logs/person_counter.log` | 기록 파일. 빈 값이면 파일 기록 안 함 |
+| `pc_name` | 빈 값 (컴퓨터 이름) | 관계자 화면에 보이는 이 PC 이름. 환경변수 `PC_NAME`으로도 줄 수 있음 |
+| `dark_saturation` | `5` | 화면 채도 평균이 이보다 낮으면 흑백(적외선) = 불 꺼짐으로 보고 세지 않음 (밤 실측 0) |
 
 `config.json`에 모르는 항목이 있으면 오타를 막기 위해 시작하지 않습니다.
 비밀번호와 토큰은 환경변수로 줄 수도 있습니다: `PC_RTSP_URL`, `PC_RTSP_USER`, `PC_RTSP_PASSWORD`, `PC_API_URL`, `PC_API_TOKEN`.
@@ -176,60 +185,53 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 `count.json`과 홈페이지 전송 내용은 같습니다.
 
 ```json
-{"count": 5, "status": "ok", "updated": 1796464411.53}
+{"count": 5, "status": "ok", "reason": null, "since": 1796464400.1, "updated": 1796464411.53}
 ```
 
-- `status`: `ok`(정상), `disconnected`(녹화기 연결 끊김, `count`는 `null`), `starting`(시작 중), `stopped`(프로그램 정상 종료: 창 닫기, Ctrl+C, 종료 신호)
-- Cloudflare의 `count.json`에는 `last_ok_count`, `last_ok_at`(마지막으로 센 인원과 시각), `since`(지금 상태가 시작된 시각)가 더 있습니다.
-- `updated`: 유닉스 시각(초)
+- `status`: `ok`(정상, `count`에 인원), `dark`(불 꺼짐: 흑백 화면이라 세지 않음), `starting`(시작 중), `disconnected`(카메라 문제, `reason`에 원인), `slow`(사람 세기 지연), `stopped`(프로그램 정상 종료: 창 닫기, Ctrl+C, 종료 신호), `error`(시작 실패 `model` / 오류 종료 `crash`). `ok`가 아니면 `count`는 `null`
+- `reason`(카메라 문제의 원인): `timeout`·`refused`·`dns`·`unreachable`·`noreply`(녹화기에 닿지 않음), `auth`(비밀번호), `notfound`(채널 주소), `decode`, `dropped`(끊김), `stalled`(영상 멈춤), `blank`(단색 화면), `frozen`(같은 화면 반복). 뜻과 관계자 문구는 `docs/TEST.md` 2-2, 4-2
+- `since`: 지금 상태가 시작된 시각, `updated`: 마지막으로 상태를 정한 시각 (유닉스 초)
+- 홈페이지로 보낼 때는 여기에 `age`(상태를 몇 초 전에 정했는지), 실행 이름·순번, PC 이름, 진단 정보, 보내기 실패 구간을 덧붙입니다.
 
 ## 홈페이지 연동 (Cloudflare Workers + D1)
 
 탁구장 PC에 외부 접속 포트를 열지 않습니다. 대신 PC가 인터넷의 작은 서버(Cloudflare Worker)로 숫자만 보내고, 사람들은 그 서버에서 인원을 봅니다. 받은 숫자는 10분 단위로 모아 D1 데이터베이스에 저장하므로, 나중에 주·월·분기·반기·년 단위로 분석할 수 있습니다.
 
 ```
-[탁구장 PC] ──15초마다 HTTPS POST (숫자 + 토큰)──▶ [Cloudflare Worker] ──▶ D1 (latest, slots)
-                                                           ◀── 휴대폰·홈페이지 (/, /now, /count.json)
+[탁구장 PC] ──15초마다 HTTPS POST (숫자 + 토큰)──▶ [Cloudflare Worker] ──▶ D1 (latest, slots, summary, events)
+                                                           ◀── 휴대폰·홈페이지 (/, /stats, /now, /count.json)
 ```
 
 | 주소 | 누가 | 내용 |
 |---|---|---|
 | `POST /api/count` | 탁구장 PC만 (`Authorization: Bearer <토큰>`) | 인원 숫자 보내기 |
-| `GET /` | 누구나 (회원용) | **대시보드**: 지금 인원·혼잡도(한산 0~4 / 보통 5~9 / 붐빔 10명~)·평소와 비교·오늘 흐름·요일×시간대. 메신저 미리보기에는 문장이 나옴 |
-| `GET /admin/` | 관계자 (비밀번호) | 회원용 내용 + 오늘 평균·최대, 최근 7일, 기간별(시간~년) 추이와 표, 카메라 끊김 시간 |
-| `GET /now` | 누구나 | **문장 페이지**: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." + "약 N초 전에 받은 숫자 (최대 약 45초 전)". 30초마다 새로고침 |
+| `GET /` | 누구나 (회원용) | **첫 화면** (정적 파일): 지금 인원·혼잡도(한산 0~4 / 보통 5~9 / 붐빔 10명~)·평소와 비교 |
+| `GET /stats` | 누구나 (회원용) | **통계** (정적 파일): 오늘 흐름·요일×시간대. 자동 새로고침 없음 |
+| `GET /admin/` | 관계자 (비밀번호) | **점검**(카메라→서버 연결 고리, 원인과 확인할 곳, 진단 정보, 상태 변화 기록) + 회원용 내용 + 오늘 평균·최대, 최근 7일, 기간별(시간~년) 추이와 표(카메라 문제·불 꺼짐 시간) |
+| `GET /admin/status.json` | 관계자 (비밀번호) | 점검 칸 데이터 |
+| `GET /now` | 누구나 | **문장 페이지**: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다." + "약 N초 전에 센 숫자". 보고 있는 동안 30초마다 새로고침, 10분 뒤 멈춤. 메신저 미리보기에 문장이 나옴 |
 | `GET /now.txt` | 누구나 | 같은 문장, 글자만 |
-| `GET /card` | 누구나 | 숫자 카드 페이지 (`web/index.html`과 같음) |
-| `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
-| `GET /now.json` | 누구나 | 지금 상태와 문장 |
-| `GET /public.json` | 누구나 | 오늘 10분 단위, 최근 30일 요일×시간대 (회원용 대시보드가 씀) |
+| `GET /card` | 누구나 | 숫자 카드 (정적 파일 `web/card.html`) |
+| `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…,"poll":30,"poll_for":600}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
+| `GET /now.json` | 누구나 | 지금 상태와 문장, 평소(같은 요일·시간대) 평균 `usual`, 새로 받는 주기 `poll`·`poll_for` |
+| `GET /public.json` | 누구나 | 오늘 10분 단위, 최근 30일 요일×시간대. 서버가 미리 계산해 둔 것 (휴대폰 5분 저장) |
 | `GET /admin/stats.json` | 관계자 (비밀번호) | 기간별 평균·최대 인원 (아래 "통계") |
 | `GET /healthz` | 누구나 | 서버 상태 확인 |
 
 - 갱신 시각은 서버가 받은 시각으로 기록합니다. 2분 넘게 소식이 없으면 페이지에 "확인 불가"로 나옵니다.
 - 토큰이 틀리면 거절하고(401), 인원이 0~200 정수가 아니거나 형식이 틀린 값도 거절합니다(400).
-- 문장의 탁구장 이름은 `worker/wrangler.toml`의 `PLACE_NAME`입니다. 상황별 문장:
-
-  | 상황 | 문장 |
-  |---|---|
-  | 사람이 있음 | 현재(18:39) 홍제미탁구장엔 대략 3명의 회원이 있습니다. (약 N초 전 숫자) |
-  | 0명 | 현재(18:39) 홍제미탁구장엔 회원이 없습니다. (카메라로 센 결과 0명) |
-  | 카메라 끊김 | 확인할 수 없음 + 마지막으로 센 인원 + "PC는 켜져 있지만 18:45부터 5분째 카메라 연결이 끊김" |
-  | 프로그램 정상 종료 | 확인할 수 없음 + 마지막으로 센 인원 + "18:45에 프로그램이 종료됨" |
-  | 2분 넘게 소식 없음 | 확인할 수 없음 + 마지막으로 센 인원 + "18:25부터 20분째 소식 없음" |
-
-  소식이 없거나 종료됐을 때는 지난 4주 같은 요일·시간대 기록과 비교해 "평소 이 시간엔 기록이 있었음(장비 문제일 수 있음)" 또는 "평소 이 시간엔 기록 없음(영업 시간이 아닌 듯)"을 덧붙입니다. 기록이 1주보다 적으면 생략합니다.
-- 코드는 `worker/src/index.js`, 표 구조는 `worker/schema.sql`, 설정은 `worker/wrangler.toml`입니다.
+- 문장의 탁구장 이름은 `worker/wrangler.toml`의 `PLACE_NAME`입니다. 측정하지 못할 때는 지난 숫자를 보여 주지 않고 지금 상태만 씁니다. 숫자는 센 지 60초가 넘으면 숨깁니다. 상황별 회원·관계자 문구는 `docs/TEST.md` 4장에 있습니다.
+- 코드는 `worker/src/index.js`, 표 구조는 `worker/schema.sql`(새로 만들 때), 이미 만든 DB의 변경은 `worker/migrations/`(아직 적용하지 않은 파일만 `--remote --file`로 실행), 설정은 `worker/wrangler.toml`입니다. 상태 변화 기록(`events`)은 바뀔 때만 한 줄씩 쓰고 90일 지나면 지웁니다.
 
 ### 무료 한도 (Cloudflare Workers Free)
 
 | 항목 | 무료 한도 (하루, 매일 오전 9시 초기화) | 이 프로그램 |
 |---|---|---|
-| 요청 | 10만 번 | PC 약 5,800번 + 페이지 1시간 열어 두면 240번 |
+| 요청 | 10만 번 | PC 약 5,800번 + 회원이 앱을 1번 열 때 최대 20번 (페이지·그림 파일은 정적 파일이라 세지 않음) |
 | D1 쓰기 | 10만 줄 | 약 1.2만 줄 |
-| D1 읽기 | 500만 줄 | 1년 치 통계도 수만 줄 |
+| D1 읽기 | 500만 줄 | 지금 인원 1번에 2줄, 통계 1번에 2줄, 미리 계산 하루 약 11.5만 줄 |
 
-요청 한도를 넘으면 그날 남은 시간 동안 PC 전송도 막히므로, 인원 페이지는 15초마다만 새로 읽습니다.
+한도를 넘으면 그날 남은 시간 동안 PC 전송도 막힙니다. 그래서 지금 인원은 보고 있는 동안만 30초마다 받고 10분 뒤 멈추며, 통계는 서버가 미리 계산해 두고 열 때 한 번만 받습니다. 회원 100명이 하루 20번씩 열어도 요청 약 47%, D1 읽기 약 6%입니다(계산과 시험 결과는 `docs/TEST.md` 10장).
 KV(Workers KV)는 무료 쓰기가 하루 1,000번뿐이라 쓰지 않습니다.
 
 ### 서버 배포 (처음 한 번, Mac에서)

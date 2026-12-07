@@ -1,0 +1,3 @@
+# Cloudflare 정적 파일에서 뺄 것 (worker/wrangler.toml의 [assets])
+# 관계자 페이지는 비밀번호를 거쳐 Worker가 내보낸다
+admin.html

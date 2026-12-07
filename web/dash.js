@@ -1,214 +1,3 @@
-<!DOCTYPE html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>홍제미탁구장 현재 인원</title>
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icons/icon-192.png">
-<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="탁구장 인원">
-<!--OG-->
-<script>
-  // 색 모드(?theme=light|dark로 고정 가능)와 회원용/관계자용 구분
-  (function () {
-    var q = new URLSearchParams(location.search).get("theme"), c = document.documentElement.classList;
-    if (q ? q === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) c.add("dark");
-    c.add(location.pathname.indexOf("/admin") === 0 ? "admin" : "public");
-  })();
-</script>
-<style>
-  :root {
-    --page: #f7f7f7; --card: #ffffff; --line: #e6e6e6;
-    --ink: #191919; --sub: #666666; --faint: #999999;
-    --blue: #2f86eb; --blue-dark: #0f4a96; --blue-wash: #d9e9fc;
-    --grid: #ececec; --axis: #c8c8c8; --empty: #f0f0f0; --chip: #f0f0f0;
-    --quiet: #0aac23; --quiet-pale: #c5ebcb;
-    --normal: #fbb315; --normal-pale: #fde7b5;
-    --busy: #f18a59; --busy-pale: #fbdcd1;
-    --stale: #f2a600;
-  }
-  html.dark {
-    --page: #111418; --card: #1a1e23; --line: #2a3038;
-    --ink: #eef1f4; --sub: #9aa3ad; --faint: #6b737c;
-    --blue: #338ced; --blue-dark: #8dbff5; --blue-wash: #1c3350;
-    --grid: #262c33; --axis: #3a424c; --empty: #242a31; --chip: #242a31;
-    --quiet-pale: #1d3a23; --normal-pale: #3d3216; --busy-pale: #3f261c;
-    color-scheme: dark;
-  }
-  html.public .side, html.public #trend-card { display: none; }
-  html.public .grid-top { grid-template-columns: minmax(0, 1fr); }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--ink);
-    font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif; }
-  .wrap { max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; }
-  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-  h1 { font-size: 24px; margin: 0; letter-spacing: -0.3px; }
-  .date { color: var(--sub); font-size: 14px; margin-top: 4px; }
-  .pill { display: inline-flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line);
-    border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; white-space: nowrap; }
-  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--quiet); display: inline-block; }
-  .pill.bad i { background: var(--stale); }
-
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
-  .grid-top { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
-  .side { display: grid; gap: 14px; }
-  @media (max-width: 720px) { .grid-top { grid-template-columns: minmax(0, 1fr); } }
-  .label { font-size: 14px; color: var(--sub); }
-
-  /* 지금 인원 */
-  .now-row { display: flex; justify-content: space-between; align-items: flex-end; margin: 18px 0 18px; gap: 12px; }
-  .big { font-size: 96px; font-weight: 800; line-height: 0.9; letter-spacing: -3px; }
-  .big small { font-size: 26px; font-weight: 700; color: var(--sub); margin-left: 8px; letter-spacing: 0; }
-  .big.na { font-size: 40px; letter-spacing: -1px; line-height: 1.2; }
-  .big.old { color: var(--faint); }
-  .badge-box { text-align: right; }
-  .badge { display: inline-flex; align-items: center; gap: 8px; background: var(--chip); border-radius: 999px;
-    padding: 8px 16px; font-size: 18px; font-weight: 700; }
-  .badge i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-  .badge-sub { font-size: 14px; color: var(--sub); margin-top: 8px; }
-  .level { position: relative; margin-top: 22px; }
-  .level .bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-  .level .bars span { height: 10px; border-radius: 6px; }
-  .level .names { display: grid; grid-template-columns: repeat(3, 1fr); font-size: 12px; color: var(--sub); text-align: center; margin-top: 8px; }
-  .level .names b { color: var(--ink); }
-  .marker { position: absolute; top: -14px; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent;
-    border-top: 8px solid var(--ink); transform: translateX(-6px); transition: left .3s; }
-  .compare { font-size: 15px; margin: 18px 0 0; line-height: 1.5; word-break: keep-all; }
-  .compare .muted { color: var(--sub); font-size: 13px; display: block; margin-top: 2px; }
-  .flow-head { display: flex; justify-content: space-between; margin: 22px 0 6px; font-size: 13px; }
-  .flow-head b { font-size: 14px; }
-  .flow-head span { color: var(--sub); }
-
-  /* 오른쪽 숫자 카드 */
-  .stat .value { font-size: 34px; font-weight: 800; margin-top: 10px; letter-spacing: -0.5px; }
-  .stat .value small { font-size: 15px; font-weight: 700; color: var(--sub); margin-left: 4px; }
-  .stat .note { font-size: 13px; color: var(--sub); margin-top: 6px; }
-
-  /* 기간별 */
-  .sec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .sec-head h2 { font-size: 18px; margin: 0; }
-  .sec-head .label { margin-top: 4px; }
-  .btn { border: 1px solid #cfcfcf; background: var(--card); border-radius: 10px; padding: 9px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .btn:hover { background: var(--page); }
-  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; background: var(--chip); border-radius: 12px; padding: 4px; margin: 16px 0 14px; }
-  .seg button { border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink);
-    padding: 8px 14px; border-radius: 9px; cursor: pointer; min-width: 48px; }
-  .seg button:hover { background: rgba(0,0,0,0.05); }
-  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
-  .summary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-size: 14px; margin-bottom: 6px; }
-  .summary .muted { color: var(--sub); }
-  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--sub); align-items: center; }
-  .legend .sq { width: 10px; height: 10px; border-radius: 3px; background: var(--blue); display: inline-block; margin-right: 5px; vertical-align: -1px; }
-  .legend .dash { width: 14px; height: 2px; background: var(--ink); display: inline-block; margin-right: 5px; vertical-align: 3px; }
-
-  /* 히트맵 */
-  .heat-wrap { overflow-x: auto; margin-top: 14px; }
-  .ramp-legend { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); margin-top: 12px; }
-  .ramp-legend .bar { width: 130px; height: 8px; border-radius: 4px;
-    background: linear-gradient(90deg, #cce3fd, #6aabf1, #2f86eb, #1757ac, #0e3d7e); }
-  html.dark .ramp-legend .bar { background: linear-gradient(90deg, #1c3350, #2363b0, #2f86eb, #8dbff5, #c4ddfa); }
-  .insights { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
-  @media (max-width: 560px) { .insights { grid-template-columns: 1fr; } }
-  .insight { background: var(--chip); border-radius: 14px; padding: 14px 16px; }
-  .insight .k { font-size: 13px; color: var(--sub); }
-  .insight .v { font-size: 18px; font-weight: 800; margin-top: 4px; }
-  .insight .s { font-size: 13px; color: var(--sub); margin-top: 2px; }
-
-  .chart { position: relative; width: 100%; }
-  svg text { fill: var(--sub); font-size: 11px; font-variant-numeric: tabular-nums; }
-  svg text.val { fill: var(--ink); font-weight: 700; font-size: 12px; }
-  .empty { color: var(--sub); font-size: 14px; text-align: center; padding: 30px 0; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; font-variant-numeric: tabular-nums; }
-  th, td { padding: 6px 8px; border-bottom: 1px solid var(--grid); text-align: right; }
-  th:first-child, td:first-child { text-align: left; }
-  th { color: var(--sub); font-weight: 600; }
-  footer { font-size: 12px; color: var(--sub); line-height: 1.7; margin-top: 16px; word-break: keep-all; }
-  footer a { color: var(--sub); }
-  #tip { position: fixed; z-index: 10; pointer-events: none; display: none; background: var(--card); border: 1px solid var(--line);
-    border-radius: 10px; padding: 8px 11px; font-size: 13px; line-height: 1.5; box-shadow: 0 6px 20px rgba(0,0,0,0.12); white-space: nowrap; }
-  #tip b { font-size: 15px; }
-  #tip .m { color: var(--sub); }
-  .mt { margin-top: 14px; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <div>
-      <h1 id="place">홍제미탁구장</h1>
-      <div class="date" id="date">현재 인원</div>
-    </div>
-    <div class="pill bad" id="pill"><i></i><span id="pill-text">불러오는 중</span></div>
-  </header>
-
-  <div class="grid-top">
-    <section class="card">
-      <div class="label">지금 탁구장에 있는 사람</div>
-      <div class="now-row">
-        <div class="big na" id="big">-</div>
-        <div class="badge-box">
-          <div class="badge" id="badge"><i></i><span>-</span></div>
-          <div class="badge-sub" id="badge-sub">&nbsp;</div>
-        </div>
-      </div>
-      <div class="level" id="level">
-        <div class="marker" id="marker" hidden></div>
-        <div class="bars"><span id="lv0"></span><span id="lv1"></span><span id="lv2"></span></div>
-        <div class="names"><span id="ln0">한산 0~4명</span><span id="ln1">보통 5~9명</span><span id="ln2">붐빔 10명~</span></div>
-      </div>
-      <p class="compare" id="compare">&nbsp;</p>
-      <div class="flow-head"><b>오늘 흐름</b><span>10분 단위 기록</span></div>
-      <div class="chart" id="c-flow"></div>
-    </section>
-
-    <div class="side">
-      <section class="card stat"><div class="label">오늘 평균</div><div class="value" id="today-avg">-</div><div class="note" id="today-avg-note">&nbsp;</div></section>
-      <section class="card stat"><div class="label">오늘 최대</div><div class="value" id="today-max">-</div><div class="note" id="today-max-note">&nbsp;</div></section>
-      <section class="card stat"><div class="label">최근 7일 평균</div><div class="value" id="week-avg">-</div><div class="note" id="week-note">&nbsp;</div></section>
-    </div>
-  </div>
-
-  <section class="card mt" id="trend-card">
-    <div class="sec-head">
-      <div><h2 id="trend-title">일별 평균 인원</h2><div class="label" id="trend-range">최근 14일</div></div>
-      <button class="btn" id="table-btn" aria-expanded="false">표로 보기</button>
-    </div>
-    <div class="seg" id="seg">
-      <button data-u="hour">시간</button><button data-u="day">일</button><button data-u="week">주</button><button data-u="month">월</button>
-      <button data-u="quarter">분기</button><button data-u="half">반기</button><button data-u="year">년</button>
-    </div>
-    <div class="summary">
-      <div id="trend-sum">&nbsp;</div>
-      <div class="legend"><span><span class="sq"></span>평균 인원</span><span><span class="dash"></span>최대 인원</span></div>
-    </div>
-    <div class="chart" id="c-trend"></div>
-    <div id="trend-table" hidden></div>
-  </section>
-
-  <section class="card mt">
-    <div class="sec-head"><div><h2>언제 붐비나요?</h2><div class="label">최근 30일 · 요일 × 시간대별 평균 인원</div></div></div>
-    <div class="heat-wrap"><div class="chart" id="c-heat"></div></div>
-    <div class="ramp-legend" id="ramp-legend" hidden><span id="ramp-lo"></span><span class="bar"></span><span id="ramp-hi"></span></div>
-    <div class="insights" id="insights" hidden>
-      <div class="insight"><div class="k">가장 한산한 시간대</div><div class="v" id="ins-lo">-</div><div class="s" id="ins-lo-s"></div></div>
-      <div class="insight"><div class="k">가장 붐비는 시간대</div><div class="v" id="ins-hi">-</div><div class="s" id="ins-hi-s"></div></div>
-    </div>
-  </section>
-
-  <footer>
-    10분마다 기록한 현재 인원으로 계산한 값이에요. 탁구장에 다녀간 사람 수가 아니라, 그 시간대에 탁구장에 있던 평균·최대 인원이에요.
-    탁구장 PC가 꺼져 있던 시간은 평균에 넣지 않아요. 시간은 한국 시간 기준이에요.
-    카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있어요. · <a href="/now">문장으로 보기</a><span id="admin-links"></span>
-  </footer>
-</div>
-<div id="tip"></div>
-
-<script>
 (() => {
   // 혼잡도 기준 (디자인 시안)
   const LEVELS = [
@@ -217,7 +6,8 @@
     { name: "붐빔", range: "10명~", max: Infinity, desc: "많이 붐벼요", color: "var(--busy)", pale: "var(--busy-pale)" },
   ];
   const WD = ["일", "월", "화", "수", "목", "금", "토"], WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
-  const ADMIN = document.documentElement.classList.contains("admin");
+  // 페이지: now(회원 첫 화면 /) · stats(회원 통계 /stats) · admin(관계자 /admin/)
+  const PAGE = document.documentElement.dataset.page, ADMIN = PAGE === "admin";
   const DARK = document.documentElement.classList.contains("dark");
   // 요일×시간대 색: 한 가지 파랑의 단계 (적을수록 배경에 가깝게)
   const RAMP = DARK ? ["#1c3350", "#1f4a80", "#2363b0", "#2f86eb", "#5aa2f0", "#8dbff5", "#c4ddfa"]
@@ -242,7 +32,7 @@
   const mins = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? " " + (m % 60) + "분" : ""}` : `${m}분`);
   const level = (n) => LEVELS.findIndex((l) => n <= l.max);
 
-  async function get(path) { const r = await fetch(location.origin + path, { cache: "no-store", credentials: "same-origin" }); if (!r.ok) throw new Error(r.status); return r.json(); }
+  async function get(path, cache = "no-store") { const r = await fetch(location.origin + path, { cache, credentials: "same-origin" }); if (!r.ok) throw new Error(r.status); return r.json(); }
   const ok = (rows) => (rows || []).filter((r) => r.avg != null);   // 카메라가 끊겨 숫자가 없는 칸은 그래프에서 뺀다
   const stats = (u, from, to) => get(`/admin/stats.json?unit=${u}&from=${from}&to=${to}`).then((d) => ok(d.rows));
   function combine(rows) {
@@ -277,7 +67,7 @@
     const big = $("big"), badge = $("badge"), marker = $("marker");
     if (d.ok) {
       $("pill").hidden = false; badge.hidden = false;
-      $("pill").className = "pill"; $("pill-text").textContent = `실시간 · ${hm(d.updated)} 확인`;
+      $("pill").className = "pill"; $("pill-text").textContent = `실시간 · ${hm(d.measured || d.updated)} 확인`;
       big.className = "big"; big.innerHTML = `${d.count}<small>명</small>`;
       const li = level(d.count), L = LEVELS[li];
       badge.innerHTML = `<i style="background:${L.color}"></i><span>${L.name}</span>`; $("badge-sub").textContent = L.desc;
@@ -295,19 +85,16 @@
       LEVELS.forEach((l, i) => { $("lv" + i).style.background = "var(--empty)"; $("ln" + i).textContent = `${l.name} ${l.range}`; });
       marker.hidden = true;
     }
-    cache.now = d; renderCompare();
+    renderCompare(d);
   }
 
-  /** 평소(최근 30일 같은 요일·시간대)와 비교하는 문장 */
-  function renderCompare() {
-    const d = cache.now, heat = cache.heat;
-    if (!d) return;
+  /** 평소(최근 30일 같은 요일·시간대, 서버가 now.json에 함께 보냄)와 비교하는 문장 */
+  function renderCompare(d) {
     if (!d.ok) {
-      $("compare").innerHTML = `${esc(d.line)}<span class="muted">${esc(d.details.join(" "))}</span>`;
+      $("compare").innerHTML = `${esc(d.line || "")}<span class="muted">${esc((d.details || []).join(" "))}</span>`;
       return;
     }
-    const t = kst(d.updated), wd = t.getUTCDay(), h = t.getUTCHours();
-    const u = heat && heat.find((r) => r.key === `${wd} ${String(h).padStart(2, "0")}` && r.minutes >= 20);
+    const t = kst(d.measured || d.updated), wd = t.getUTCDay(), h = t.getUTCHours(), u = d.usual;
     if (!u) { $("compare").innerHTML = `평소 ${WD[wd]}요일 ${h}시 기록이 아직 충분하지 않아요.`; return; }
     const diff = Math.round(d.count - u.avg);
     const tail = diff === 0 ? "와 비슷해요." : diff > 0 ? `보다 ${diff}명 많아요.` : `보다 ${-diff}명 적어요.`;
@@ -425,9 +212,10 @@
       svg.append(hr);
     });
     el.replaceChildren(svg);
-    $("trend-table").innerHTML = `<table><thead><tr><th>기간</th><th>평균</th><th>최대</th><th>기록 시간</th><th>카메라 끊김</th></tr></thead><tbody>${
+    $("trend-table").innerHTML = `<table><thead><tr><th>기간</th><th>평균</th><th>최대</th><th>기록 시간</th><th>카메라 문제</th><th>불 꺼짐</th></tr></thead><tbody>${
       rows.slice().reverse().map((r) => `<tr><td>${keyLong[unit](r.key)}</td><td>${f1(r.avg)}명</td><td>${r.max}명</td><td>${mins(r.minutes)}</td><td>${
-        r.down ? "약 " + mins(Math.max(1, Math.round(r.down * 15 / 60))) : "-"}</td></tr>`).join("")}</tbody></table>`;
+        r.down ? "약 " + mins(Math.max(1, Math.round(r.down * 15 / 60))) : "-"}</td><td>${
+        r.dark ? "약 " + mins(Math.max(1, Math.round(r.dark * 15 / 60))) : "-"}</td></tr>`).join("")}</tbody></table>`;
   }
 
   // ---------- 요일 × 시간대 ----------
@@ -472,52 +260,103 @@
   }
 
   // ---------- 불러오기 ----------
-  // 받아 오지 못하면 전에 받은 숫자를 남겨 두지 않고 "확인 못함"으로 바꾼다
+  // 받아 오지 못하면 전에 받은 숫자를 남겨 두지 않고 "확인 불가"로 바꾼다
   async function loadNow() {
-    try { renderNow(await get("/now.json")); }
-    catch { renderNow({ ok: false, state: "확인 못함", line: "인터넷 또는 서버에 연결되지 않아 지금 인원을 확인할 수 없습니다.", details: [] }); }
+    try { const d = await get("/now.json"); renderNow(d); return d; }
+    catch { renderNow(unreachable()); return null; }
+  }
+  /** 받아 오지 못했을 때: 휴대폰이 오프라인인지, 서버에 닿지 않는지 */
+  const unreachable = () => ({ ok: false, state: "확인 불가", details: [],
+    line: navigator.onLine === false ? "휴대폰이 인터넷에 연결되어 있지 않아요." : "인원 서버에 연결할 수 없어요. 잠시 뒤 다시 열어 주세요." });
+
+  // ---------- 관계자 점검 ----------
+  const DIAG = [["pc", "PC", (v) => v], ["v", "버전", (v) => v], ["up", "PC 켜진 지", (v) => dur(v)], ["run_s", "프로그램 실행", (v) => dur(v)],
+    ["fps", "받는 영상", (v) => v + "fps"], ["ms", "사람 세기", (v) => (v / 1000).toFixed(1) + "초/장"], ["sat", "화면 채도", (v) => v],
+    ["bri", "밝기", (v) => v], ["cpu", "CPU", (v) => v + "%"], ["mem", "메모리", (v) => v + "MB"], ["fail", "보내기 실패", (v) => v + "번"]];
+  function dur(s) { s = Math.round(s); return s < 3600 ? Math.max(1, Math.round(s / 60)) + "분" : s < 86400 ? Math.floor(s / 3600) + "시간" : Math.floor(s / 86400) + "일"; }
+  function dayTime(sec) { const d = kst(sec), t = kst(nowSec()); return (d.toISOString().slice(0, 10) === t.toISOString().slice(0, 10) ? "" : `${d.getUTCMonth() + 1}/${d.getUTCDate()} `) + hm(sec); }
+  function renderCheck(d) {
+    $("chain").innerHTML = d.chain.map((c) => `<span class="lk ${c.st}"><i></i>${esc(c.name)}${c.note ? ` <small>${esc(c.note)}</small>` : ""}</span>`).join('<span class="ar">→</span>');
+    $("cause").textContent = d.cause; $("action").textContent = d.action || "";
+    const g = Object.assign({ pc: d.pc, v: d.v }, d.diag || {});
+    $("diag").innerHTML = DIAG.filter(([k]) => g[k] != null && g[k] !== "").map(([k, n, f]) => `<span>${n} <b>${esc(f(g[k]))}</b></span>`).join("")
+      + (d.updated ? `<span>마지막 소식 <b>${dayTime(d.updated)}</b></span>` : "");
+    $("events").innerHTML = d.events.length ? d.events.map((e) => `<li class="${e.kind}"><span>${dayTime(e.at)}</span>${esc(e.text)}</li>`).join("")
+      : '<li><span></span>최근 30일 기록 없음</li>';
+  }
+  async function loadCheck() {
+    try { renderCheck(await get("/admin/status.json")); }
+    catch { renderCheck({ chain: [{ name: "서버", st: "bad", note: "응답 없음" }], cause: unreachable().line, action: "", events: [] }); }
   }
   async function loadTrend() {
     const U = UNIT[unit];
     try { cache.trend = await stats(unit, U.days ? kstDate(U.days - 1) : "2020-01-01", kstDate(0)); renderTrend(cache.trend); }
     catch { $("c-trend").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
   }
-  async function loadStats() {
+  /**
+   * 통계: 서버가 10분·1시간마다 미리 계산해 둔 것(/public.json)을 열 때 한 번만 받는다 (자동 새로고침 없음).
+   * 휴대폰이 5분 동안 저장해 두므로 그 안에 다시 열면 서버에 묻지 않는다. 새로고침 단추는 저장본을 무시한다.
+   */
+  async function loadStats(fresh) {
     try {
-      let slots, heat, days;
-      if (ADMIN) {
-        [slots, days, heat] = await Promise.all([
-          stats("slot", kstDate(0), kstDate(0)), stats("day", kstDate(13), kstDate(0)), stats("weekday_hour", kstDate(29), kstDate(0)),
-        ]);
-      } else {
-        const p = await get("/public.json");   // 회원용: 오늘 흐름과 최근 30일 요일×시간대만
-        slots = ok(p.today); heat = ok(p.heat);
-      }
+      const p = await get("/public.json", fresh ? "no-store" : "default");
+      const slots = ok(p.today), heat = ok(p.heat);
       cache.slots = slots; cache.heat = heat;
-      renderFlow(slots); renderHeat(heat); renderCompare();
-      if (ADMIN) renderSide(slots, days);
+      renderFlow(slots); renderHeat(heat);
+      if ($("basis")) $("basis").textContent = p.at ? `${dayTime(p.at)} 기준` : "";
+      if (ADMIN) renderSide(slots, await stats("day", kstDate(13), kstDate(0)));
     } catch { $("c-flow").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
   }
 
-  const seg = $("seg");
-  const mark = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.u === unit)));
-  seg.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; unit = b.dataset.u; mark(); loadTrend(); });
-  mark();
-  $("table-btn").addEventListener("click", () => {
-    showTable = !showTable; $("trend-table").hidden = !showTable;
-    $("table-btn").textContent = showTable ? "그래프만 보기" : "표로 보기"; $("table-btn").setAttribute("aria-expanded", showTable);
+  // ---------- 지금 인원 자동 새로고침 ----------
+  // 화면을 보고 있는 동안만 poll초마다 새로 받고, poll_for초(10분)가 지나면 멈춘다 (Cloudflare 무료 한도, docs/TEST.md 10장).
+  // 두 값은 서버가 now.json에 넣어 보낸다. 멈추면 옛 숫자를 남기지 않고 "다시 보기"만 보여 준다.
+  const live = { timer: 0, until: 0, last: 0, span: 600000 };
+  async function liveTick() {
+    clearTimeout(live.timer);
+    const [d] = await Promise.all([loadNow(), ADMIN ? loadCheck() : null]);
+    live.last = Date.now();
+    const every = ((d && d.poll) || 30) * 1000, span = ((d && d.poll_for != null) ? d.poll_for : 600) * 1000;
+    live.span = span;
+    if (!live.until) live.until = span ? Date.now() + span : Infinity;
+    if (document.hidden) return;
+    const left = live.until - Date.now();
+    live.timer = left > every ? setTimeout(liveTick, every) : setTimeout(stopLive, Math.max(0, left));
+  }
+  function startLive() { live.until = 0; liveTick(); }
+  function stopLive() {
+    clearTimeout(live.timer); live.until = -1;
+    const msg = `${Math.max(1, Math.round(live.span / 60000))}분이 지나 자동 새로고침을 멈췄어요.`;
+    renderNow({ ok: false, state: "새로고침 멈춤", line: msg, details: [] });
+    $("compare").insertAdjacentHTML("beforeend", `<button class="btn again" id="again">지금 인원 다시 보기</button>`);
+    $("again").addEventListener("click", startLive);
+    if (ADMIN) {
+      ["chain", "diag", "events"].forEach((id) => ($(id).innerHTML = ""));
+      $("cause").textContent = msg; $("action").textContent = "아래 '지금 인원 다시 보기'를 누르면 다시 받습니다.";
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { clearTimeout(live.timer); return; }   // 안 보는 동안은 받지 않는다
+    // 다시 보면 바로 새로 받는다. 1분 넘게 지났으면 그동안의 옛 숫자를 먼저 지운다
+    if (Date.now() - live.last > 60000) renderNow({ ok: false, state: "불러오는 중", line: "", details: [] });
+    startLive();
   });
+
+  if ($("seg")) {
+    const seg = $("seg");
+    const mark = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.u === unit)));
+    seg.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; unit = b.dataset.u; mark(); loadTrend(); });
+    mark();
+    $("table-btn").addEventListener("click", () => {
+      showTable = !showTable; $("trend-table").hidden = !showTable;
+      $("table-btn").textContent = showTable ? "그래프만 보기" : "표로 보기"; $("table-btn").setAttribute("aria-expanded", showTable);
+    });
+  }
+  if ($("refresh")) $("refresh").addEventListener("click", () => { loadStats(true); if (ADMIN) loadTrend(); });
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => {
     if (cache.slots) renderFlow(cache.slots); if (cache.trend) renderTrend(cache.trend); if (cache.heat) renderHeat(cache.heat); }, 150); });
 
-  if (ADMIN) $("admin-links").innerHTML = ` · <a href="/">회원용 화면</a> · <a href="/card">숫자 카드</a>`;
-  loadNow(); loadStats(); if (ADMIN) loadTrend();
-  setInterval(loadNow, 30000);                                              // 지금 인원: 30초마다
-  // 홈 화면 앱을 다시 열면 (백그라운드에서 멈춰 있던 동안의) 옛 숫자 대신 바로 새로 받는다
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadNow(); loadStats(); } });
+  if (PAGE !== "stats") startLive();                 // 지금 인원 (관계자는 점검 칸도)
+  if (PAGE !== "now") { loadStats(); if (ADMIN) loadTrend(); }   // 통계는 열 때 한 번만
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  setInterval(() => { loadStats(); if (ADMIN) loadTrend(); }, 300000);      // 그래프: 5분마다 (무료 요청 한도)
 })();
-</script>
-</body>
-</html>

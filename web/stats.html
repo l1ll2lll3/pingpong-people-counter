@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko" data-page="stats">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>홍제미탁구장 인원 통계</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="탁구장 인원">
+<script>
+  // 색 모드 (?theme=light|dark로 고정 가능)
+  (function () {
+    var q = new URLSearchParams(location.search).get("theme");
+    if (q ? q === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");
+  })();
+</script>
+<link rel="stylesheet" href="/dash.css">
+</head>
+<body>
+<!-- 회원 통계: 서버가 미리 계산해 둔 것을 열 때 한 번만 받는다. 자동 새로고침 없음 (dash.js) -->
+<div class="wrap">
+  <header>
+    <div>
+      <h1>홍제미탁구장</h1>
+      <div class="date">인원 통계</div>
+    </div>
+    <div class="basis"><span id="basis">불러오는 중</span><button class="btn" id="refresh">새로고침</button></div>
+  </header>
+
+  <section class="card">
+    <div class="sec-head"><div><h2>오늘 흐름</h2><div class="label">10분 단위 평균 인원</div></div></div>
+    <div class="chart mt" id="c-flow"></div>
+  </section>
+
+  <section class="card mt">
+    <div class="sec-head"><div><h2>언제 붐비나요?</h2><div class="label">최근 30일 · 요일 × 시간대별 평균 인원</div></div></div>
+    <div class="heat-wrap"><div class="chart" id="c-heat"></div></div>
+    <div class="ramp-legend" id="ramp-legend" hidden><span id="ramp-lo"></span><span class="bar"></span><span id="ramp-hi"></span></div>
+    <div class="insights" id="insights" hidden>
+      <div class="insight"><div class="k">가장 한산한 시간대</div><div class="v" id="ins-lo">-</div><div class="s" id="ins-lo-s"></div></div>
+      <div class="insight"><div class="k">가장 붐비는 시간대</div><div class="v" id="ins-hi">-</div><div class="s" id="ins-hi-s"></div></div>
+    </div>
+  </section>
+
+  <a class="card go" href="/"><b>지금 인원 보기</b><span>→</span></a>
+
+  <footer>
+    10분마다 기록한 현재 인원으로 계산한 값이에요. 탁구장에 다녀간 사람 수가 아니라, 그 시간대에 탁구장에 있던 평균·최대 인원이에요.
+    불이 꺼져 있거나 탁구장 PC가 꺼져 있던 시간은 평균에 넣지 않아요. 시간은 한국 시간 기준이에요.
+    통계는 10분마다(요일 × 시간대는 1시간마다) 새로 계산되고, 이 화면은 저절로 바뀌지 않아요. 새로고침을 누르면 다시 받아요.
+  </footer>
+</div>
+<div id="tip"></div>
+<script src="/dash.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+-- 2026-12-06 운영 DB에 적용함
+ALTER TABLE latest ADD COLUMN since INTEGER;
+ALTER TABLE latest ADD COLUMN last_ok_count INTEGER;
+ALTER TABLE latest ADD COLUMN last_ok_at INTEGER;

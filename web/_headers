@@ -1,0 +1,5 @@
+# Cloudflare 정적 파일의 응답 헤더 (worker/wrangler.toml의 [assets])
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8

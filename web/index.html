@@ -1,96 +1,65 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-page="now">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>탁구장 현재 인원</title>
-<style>
-  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --sub:#6b7280; --ok:#16a34a; --warn:#d97706; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#111418; --card:#1b2027; --fg:#eef1f4; --sub:#9aa3ad; --ok:#4ade80; --warn:#fbbf24; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
-         background:var(--bg); color:var(--fg); padding:16px;
-         font-family:-apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; }
-  .card { background:var(--card); border-radius:20px; padding:32px 24px; width:100%; max-width:360px;
-          text-align:center; box-shadow:0 2px 16px rgba(0,0,0,.08); }
-  h1 { font-size:18px; font-weight:600; margin:0 0 8px; color:var(--sub); }
-  .num { font-size:96px; font-weight:700; line-height:1.1; font-variant-numeric:tabular-nums; }
-  .num small { font-size:32px; font-weight:600; margin-left:4px; }
-  .num.na { font-size:40px; color:var(--warn); padding:28px 0; }
-  .meta { margin-top:12px; font-size:14px; color:var(--sub); }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px;
-         background:var(--ok); vertical-align:middle; }
-  .dot.bad { background:var(--warn); }
-  .stats { display:inline-block; margin-top:20px; font-size:14px; color:var(--sub); text-decoration:none; }
-  .stats:hover { color:var(--fg); }
-</style>
+<title>홍제미탁구장 현재 인원</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111418" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="탁구장 인원">
+<meta name="description" content="홍제미탁구장에 지금 몇 명이 있는지 확인하세요.">
+<meta property="og:title" content="홍제미탁구장 현재 인원">
+<meta property="og:description" content="홍제미탁구장에 지금 몇 명이 있는지 확인하세요.">
+<script>
+  // 색 모드 (?theme=light|dark로 고정 가능)
+  (function () {
+    var q = new URLSearchParams(location.search).get("theme");
+    if (q ? q === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");
+  })();
+</script>
+<link rel="stylesheet" href="/dash.css">
 </head>
 <body>
-<main class="card">
-  <h1>탁구장 현재 인원</h1>
-  <div id="num" class="num na">불러오는 중</div>
-  <div class="meta"><span id="dot" class="dot bad"></span><span id="meta"></span></div>
-  <a id="stats" class="stats" href="/" hidden>그래프로 보기 →</a>
-</main>
-<script>
-  // count.json 주소. 홈페이지 서버에 올릴 때는 그 서버의 주소로 바꾼다.
-  const SRC = "count.json";
-  const STALE_SEC = 120;   // 2분 넘게 갱신이 없으면 "확인 불가"
+<!-- 회원 첫 화면: 지금 인원만. 보고 있는 동안 30초마다 새로 받고 10분 뒤 멈춘다 (dash.js) -->
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="place">홍제미탁구장</h1>
+      <div class="date" id="date">현재 인원</div>
+    </div>
+    <div class="pill bad" id="pill"><i></i><span id="pill-text">불러오는 중</span></div>
+  </header>
 
-  const $ = (id) => document.getElementById(id);
+  <section class="card">
+    <div class="label">지금 탁구장에 있는 사람</div>
+    <div class="now-row">
+      <div class="big na" id="big">-</div>
+      <div class="badge-box">
+        <div class="badge" id="badge"><i></i><span>-</span></div>
+        <div class="badge-sub" id="badge-sub">&nbsp;</div>
+      </div>
+    </div>
+    <div class="level" id="level">
+      <div class="marker" id="marker" hidden></div>
+      <div class="bars"><span id="lv0"></span><span id="lv1"></span><span id="lv2"></span></div>
+      <div class="names"><span id="ln0">한산 0~4명</span><span id="ln1">보통 5~9명</span><span id="ln2">붐빔 10명~</span></div>
+    </div>
+    <p class="compare" id="compare">&nbsp;</p>
+  </section>
 
-  function ago(sec) {
-    if (sec < 60) return "방금 전";
-    if (sec < 3600) return Math.floor(sec / 60) + "분 전";
-    return Math.floor(sec / 3600) + "시간 전";
-  }
+  <a class="card go" href="/stats"><b>통계 보기</b><span>오늘 흐름 · 언제 붐비나요 →</span></a>
 
-  function hm(sec) {
-    const d = new Date(sec * 1000);
-    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  }
-
-  function render(d) {
-    const age = Date.now() / 1000 - d.updated;
-    const ok = d.status === "ok" && d.count !== null && age < STALE_SEC;
-    const num = $("num");
-    if (ok) {
-      num.className = "num";
-      num.innerHTML = d.count + "<small>명</small>";
-      $("meta").textContent = ago(age) + " 갱신";
-    } else {
-      // 지금 상태를 그대로 쓴다. 지난 숫자는 보여 주지 않는다 (사용자 요청)
-      const fresh = age < STALE_SEC, at = d.updated ? " (" + hm(d.since || d.updated) + "부터)" : "";
-      const [head, why] =
-        d.status === "nodata" ? ["기록 없음", "아직 받은 숫자가 없음"] :
-        d.status === "stopped" ? ["측정 안 함", "인원 세기 프로그램 꺼짐" + at] :
-        !fresh ? ["측정 못함", "탁구장 PC 소식 없음 (" + hm(d.updated) + " 이후)"] :
-        d.status === "disconnected" ? ["카메라 연결 안 됨", "RTSP 연결 끊김, 다시 연결 중" + at] :
-        d.status === "starting" ? ["연결 중", "프로그램이 켜져 카메라에 연결하는 중"] : ["측정 못함", ""];
-      num.className = "num na";
-      num.textContent = head;
-      $("meta").textContent = why;
-    }
-    $("dot").className = ok ? "dot" : "dot bad";
-  }
-
-  async function load() {
-    try {
-      const r = await fetch(SRC + "?t=" + Date.now(), { cache: "no-store" });
-      render(await r.json());
-    } catch (e) {
-      render({ count: null, status: "offline", updated: 0 });
-      $("meta").textContent = "서버에 연결할 수 없음";
-    }
-  }
-
-  // 통계가 있는 서버(Cloudflare)에서만 통계 링크를 보여 준다 (탁구장 PC의 내장 페이지에는 없음)
-  fetch("public.json").then((r) => { if (r.ok) $("stats").hidden = false; }).catch(() => {});
-  load();
-  setInterval(load, 15000);   // 15초마다 (Cloudflare 무료 요청 한도 고려)
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-</script>
+  <footer>
+    카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있어요.
+    보고 있는 동안 30초마다 새로 받고, 10분이 지나면 멈춰요. · <a href="/now">문장으로 보기</a>
+  </footer>
+</div>
+<div id="tip"></div>
+<script src="/dash.js"></script>
 </body>
 </html>

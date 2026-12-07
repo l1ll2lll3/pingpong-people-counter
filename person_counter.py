@@ -3,8 +3,11 @@
 
 녹화기 RTSP 영상에서 interval초마다 그림 한 장을 꺼내 YOLO로 사람 수를 세고,
 최근 smooth_n장의 중앙값을 '현재 인원'으로 count.json에 쓴다. 영상/프레임은 저장하지 않는다.
+불이 꺼져 화면이 흑백(적외선)이면 세지 않고 '불 꺼짐'으로, 영상을 못 받으면 원인과 함께 알린다.
+자세한 설명은 docs/TUTORIAL.md, 고장 상황과 안내 문구는 docs/TEST.md.
 
-설정: config.json (없으면 기본값) → 환경변수(PC_RTSP_URL, PC_API_URL, PC_API_TOKEN)가 덮어씀
+설정: DEFAULTS → config.json → 환경변수(PC_RTSP_URL, PC_RTSP_USER, PC_RTSP_PASSWORD, PC_API_URL,
+      PC_API_TOKEN, PC_NAME) 순서로 덮어씀
 실행: python person_counter.py          창 없이 숫자만 셈 (자동 실행용)
       python person_counter.py --show   영상 창을 띄워 녹색 상자·시각·인원을 함께 보여 줌 (q로 종료)
       --quiet: 분석할 때마다 콘솔에 찍는 인원 출력 끄기
@@ -12,18 +15,27 @@
 import os
 
 # RTSP를 TCP로 받기 (UDP보다 끊김/깨짐이 적음). cv2 import 전에 설정해야 효과가 있음.
-os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+# timeout(마이크로초): 연결은 살아 있는데 데이터가 안 오면 5초 뒤 grab()이 실패하게 한다.
+# 이게 없으면 grab()이 끝없이 기다려 다시 연결도 못 한다 (2026-12-06 B6 시험: 150초 넘게 멈춤,
+# OpenCV의 CAP_PROP_READ_TIMEOUT_MSEC는 이 경우 효과 없음).
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|timeout;5000000")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")  # 의미 없는 경고 줄이기
 
 import argparse
+import base64
+import hashlib
 import json
 import logging
 import queue
+import re
+import secrets
+import socket
 import statistics
 import threading
 import time
+import urllib.error
 import urllib.request
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
@@ -49,7 +61,15 @@ DEFAULTS = {
     "post_every": 15,         # 전송 주기(초)
     "web_port": 8080,         # 같은 와이파이의 휴대폰용 페이지. 0이면 끔
     "log_file": "logs/person_counter.log",
+    "pc_name": "",            # 관계자 화면에 보이는 이 PC 이름. 비우면 컴퓨터 이름
+    "dark_saturation": 5,     # 화면 채도 평균이 이보다 낮으면 흑백(적외선) = 불 꺼짐 (2026-12-06 밤 실측 0)
 }
+VERSION = "2026.12.07"
+
+# 시험용 (환경변수로만 켠다. 평소에는 쓰지 않음)
+#   PC_TEST_SLOW=초      사람 세기 한 번마다 이만큼 더 걸리게 (분석 지연 시험)
+#   PC_TEST_CRASH=회     이 횟수만큼 센 뒤 오류를 일으킴 (오류 종료 시험)
+#   rtsp_url에 rtsp:// 대신 영상 파일 경로를 주면 그 파일을 실제 속도로 반복 재생 (합성 영상 시험)
 ENV_KEYS = {"rtsp_url": "PC_RTSP_URL", "rtsp_user": "PC_RTSP_USER", "rtsp_password": "PC_RTSP_PASSWORD",
             "api_url": "PC_API_URL", "api_token": "PC_API_TOKEN"}
 
@@ -68,6 +88,9 @@ def load_config():
             raise SystemExit(f"config.json에 모르는 항목: {', '.join(sorted(unknown))}")
         cfg.update(user)
     for key, env in ENV_KEYS.items():
+        if os.environ.get(env):
+            cfg[key] = os.environ[env]
+    for key, env in (("pc_name", "PC_NAME"),):
         if os.environ.get(env):
             cfg[key] = os.environ[env]
     url = cfg["rtsp_url"].strip()
@@ -121,11 +144,16 @@ class State:
     def __init__(self, path):
         self.path = Path(path) if path else None
         self.lock = threading.Lock()
-        self.data = {"count": None, "status": "starting", "updated": time.time()}
+        now = time.time()
+        self.data = {"count": None, "status": "starting", "reason": None, "since": now, "updated": now}
 
-    def set(self, count, status):
+    def set(self, count, status, reason=None):
+        """status: ok(숫자) / dark(불 꺼짐) / starting / disconnected(카메라 문제, reason에 원인) / stopped / error"""
         with self.lock:
-            self.data = {"count": count, "status": status, "updated": time.time()}
+            now = time.time()
+            same = (self.data["status"], self.data.get("reason")) == (status, reason)
+            since = self.data["since"] if same else now
+            self.data = {"count": count, "status": status, "reason": reason, "since": since, "updated": now}
             body = json.dumps(self.data)
         if self.path:
             tmp = self.path.with_suffix(".tmp")
@@ -137,15 +165,42 @@ class State:
             return json.dumps(self.data).encode()
 
 
-class Poster:
-    """숫자만 홈페이지 서버로 보낸다. 네트워크가 느려도 분석 루프를 막지 않도록 별도 스레드."""
+def send_fail_reason(e):
+    """보내기 실패 이유를 짧은 코드로: http401, http403, http429, http500, timeout, network"""
+    if isinstance(e, urllib.error.HTTPError):
+        return f"http{e.code}"
+    r = getattr(e, "reason", e)
+    if isinstance(r, (socket.timeout, TimeoutError)) or isinstance(e, (socket.timeout, TimeoutError)):
+        return "timeout"
+    return "network"
 
-    def __init__(self, url, token):
-        self.url, self.token = url, token
+
+class Poster:
+    """숫자와 상태를 홈페이지 서버로 보낸다. 네트워크가 느려도 분석 루프를 막지 않도록 별도 스레드.
+
+    - 보낼 때마다 순번(seq)을 붙인다. 서버는 같은 실행(run)에서 순번이 거꾸로 온 것을 버린다
+      (종료 직전 늦게 도착한 옛 상태가 '측정 안 함'을 덮지 않게).
+    - 보내기에 실패하면 실패 구간(언제부터, 몇 번, 이유)을 기억했다가, 다시 성공할 때 함께 보낸다.
+      그래야 서버가 '소식 없음' 구간이 PC 인터넷 문제였는지 PC 꺼짐이었는지 나중에 알 수 있다.
+    """
+
+    def __init__(self, url, token, extra):
+        self.url, self.token, self.extra = url, token, extra   # extra: 보낼 때마다 덧붙일 내용을 만드는 함수
         self.q = queue.Queue(maxsize=1)
+        self.lock = threading.Lock()
+        self.seq = 0
+        self.closed = False
+        self.fail_since = None   # 실패가 시작된 시각 (time.time)
+        self.fail_n = 0
+        self.fail_why = ""
+        self.fail_whys = set()   # 이번 실패 구간에 나온 이유들
+        self.fail_total = 0
+        self.last_log = 0.0
         threading.Thread(target=self._run, daemon=True).start()
 
     def send(self, payload):
+        if self.closed:
+            return
         try:
             self.q.get_nowait()  # 밀린 값은 버리고 최신 값만
         except queue.Empty:
@@ -153,7 +208,13 @@ class Poster:
         self.q.put_nowait(payload)
 
     def _post(self, payload, timeout):
-        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), method="POST")
+        with self.lock:
+            self.seq += 1
+            body = dict(payload, seq=self.seq, **self.extra())
+            if self.fail_since is not None:   # 지금까지 실패하던 구간 (성공하면 서버가 기록)
+                body["failing"] = {"ago": round(time.time() - self.fail_since), "n": self.fail_n, "why": self.fail_why,
+                                   "whys": sorted(self.fail_whys)[:8]}
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST")
         req.add_header("Content-Type", "application/json")
         # Cloudflare는 기본 이름표(Python-urllib)를 봇으로 보고 403(error 1010)으로 막는다
         req.add_header("User-Agent", "PingPongPeopleCounter/1.0")
@@ -163,20 +224,49 @@ class Poster:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 r.read()
         except Exception as e:
-            log.warning("전송 실패: %s", e)
+            why = send_fail_reason(e)
+            with self.lock:
+                first = self.fail_since is None
+                if first:
+                    self.fail_since = time.time()
+                changed = why != self.fail_why
+                self.fail_n += 1
+                self.fail_total += 1
+                self.fail_why = why
+                self.fail_whys.add(why)
+            # 오래 끊기면 15초마다 로그가 쌓이므로: 처음, 이유가 바뀔 때, 그 밖에는 10분마다
+            if first or changed or time.time() - self.last_log > 600:
+                log.warning("서버로 보내기 실패 (%s): %s", why, e)
+                self.last_log = time.time()
+            return False
+        with self.lock:
+            if self.fail_since is not None:
+                log.info("서버로 보내기 다시 성공 (%d초 동안 %d번 실패, 마지막 이유 %s)",
+                         time.time() - self.fail_since, self.fail_n, self.fail_why)
+            self.fail_since, self.fail_n, self.fail_why = None, 0, ""
+            self.fail_whys = set()
+        return True
 
     def send_now(self, payload, timeout=3):
-        """프로그램을 끝낼 때처럼 기다렸다 보내야 할 때 (최대 timeout초)."""
-        self._post(payload, timeout)
+        """프로그램을 끝낼 때: 대기 중인 값은 버리고 이것만 바로 보낸다 (최대 timeout초)."""
+        self.closed = True
+        try:
+            self.q.get_nowait()
+        except queue.Empty:
+            pass
+        return self._post(payload, timeout)
 
     def _run(self):
         while True:
-            self._post(self.q.get(), 10)
+            payload = self.q.get()
+            if not self.closed:
+                self._post(payload, 10)
 
 
 def start_web(port, state):
-    """index.html과 count.json 두 개만 내보내는 작은 서버 (폴더 목록 노출 없음)."""
-    page = (BASE / "web" / "index.html").read_bytes()
+    """숫자 카드(web/card.html)와 count.json 두 개만 내보내는 작은 서버 (폴더 목록 노출 없음).
+    같은 와이파이의 휴대폰·태블릿용. Cloudflare를 거치지 않으므로 무료 한도와 상관없이 계속 새로 받는다."""
+    page = (BASE / "web" / "card.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -208,6 +298,102 @@ def start_web(port, state):
     log.info("휴대폰 페이지: http://<이 PC의 IP>:%d/", port)
 
 
+def _rtsp_ask(sock, uri, cseq, auth=None):
+    """RTSP DESCRIBE 한 번 (같은 연결에서: LIVE555 녹화기는 인증 질문(nonce)을 연결마다 기억한다).
+    (응답 코드, 머리글 dict)를 돌려준다. 응답이 없으면 (None, {})."""
+    req = f"DESCRIBE {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nAccept: application/sdp\r\nUser-Agent: PingPongPeopleCounter\r\n"
+    if auth:
+        req += f"Authorization: {auth}\r\n"
+    sock.sendall((req + "\r\n").encode())
+    data = b""
+    try:
+        while b"\r\n\r\n" not in data and len(data) < 16384:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        pass
+    head, _, body = data.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    m = re.match(r"RTSP/\d\.\d (\d{3})", lines[0])
+    if not m:
+        return None, {}
+    headers = {}
+    for line in lines[1:]:
+        k, _, v = line.partition(":")
+        headers.setdefault(k.strip().lower(), []).append(v.strip())
+    # 본문(있으면)을 마저 읽어 다음 질문과 섞이지 않게
+    need = int((headers.get("content-length") or ["0"])[0] or 0) - len(body)
+    try:
+        while need > 0:
+            chunk = sock.recv(min(need, 4096))
+            if not chunk:
+                break
+            need -= len(chunk)
+    except OSError:
+        pass
+    return int(m.group(1)), headers
+
+
+def _rtsp_auth(challenges, user, pw, uri):
+    """401 응답의 WWW-Authenticate에 맞춰 Authorization 값을 만든다 (Digest 우선, 없으면 Basic)."""
+    md5 = lambda x: hashlib.md5(x.encode()).hexdigest()
+    for c in challenges:
+        if c.lower().startswith("digest"):
+            p = dict(re.findall(r'(\w+)="?([^",]*)"?', c[6:]))
+            realm, nonce = p.get("realm", ""), p.get("nonce", "")
+            ha1, ha2 = md5(f"{user}:{realm}:{pw}"), md5(f"DESCRIBE:{uri}")
+            out = f'Digest username="{user}", realm="{realm}", nonce="{nonce}", uri="{uri}"'
+            if "auth" in p.get("qop", "").split(","):
+                cnonce, nc = secrets.token_hex(8), "00000001"
+                out += f', qop=auth, nc={nc}, cnonce="{cnonce}", response="{md5(f"{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}")}"'
+            else:
+                out += f', response="{md5(f"{ha1}:{nonce}:{ha2}")}"'
+            if "opaque" in p:
+                out += f', opaque="{p["opaque"]}"'
+            return out
+    return "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+
+
+def probe_rtsp(url, timeout=5):
+    """영상 열기에 실패했을 때 원인을 알아낸다. 녹화기에 RTSP 질문(DESCRIBE)을 직접 보내 응답으로 가린다.
+
+    timeout     녹화기가 응답 없음 (녹화기 꺼짐, 탁구장 인터넷 끊김, 녹화기 공인 IP 바뀜)
+    unreachable 이 PC에서 그 주소로 갈 길이 없음 (PC 인터넷 끊김 등)
+    dns         주소 이름을 찾을 수 없음
+    refused     녹화기에는 닿지만 그 포트가 닫혀 있음 (RTSP 포트 바뀜)
+    noreply     접속은 되지만 RTSP 응답이 없음
+    auth        아이디·비밀번호가 맞지 않음 (401)
+    notfound    채널 주소가 틀림 (404)
+    rtspNNN     그 밖의 RTSP 오류 코드
+    decode      녹화기는 정상(200)인데 영상 열기만 실패
+    """
+    if not url.lower().startswith("rtsp://"):
+        return "file"   # 시험용 영상 파일
+    u = urlsplit(url)
+    host, port = u.hostname, u.port or 554
+    user, pw = unquote(u.username or ""), unquote(u.password or "")
+    uri = f"rtsp://{host}:{port}{u.path or '/'}"   # 인증 정보를 뺀 주소
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            code, headers = _rtsp_ask(sock, uri, 1)
+            if code == 401 and user:
+                code, headers = _rtsp_ask(sock, uri, 2, _rtsp_auth(headers.get("www-authenticate", []), user, pw, uri))
+    except socket.gaierror:
+        return "dns"
+    except (socket.timeout, TimeoutError):
+        return "timeout"
+    except ConnectionRefusedError:
+        return "refused"
+    except OSError:
+        return "unreachable"
+    if code is None:
+        return "noreply"
+    return {200: "decode", 401: "auth", 404: "notfound"}.get(code, f"rtsp{code}")
+
+
 def open_stream(url):
     import cv2
     params = []
@@ -231,7 +417,10 @@ class FrameReader(threading.Thread):
         super().__init__(daemon=True)
         self.url = url
         self.keep_latest = keep_latest
+        self.is_file = not url.lower().startswith("rtsp://")   # 시험용 영상 파일
         self.connected = False
+        self.reason = "connecting"   # 연결되지 않은 이유 (probe_rtsp 코드, stalled, dropped)
+        self.fps = 0.0               # 실제로 받은 장면 수/초 (진단용)
         self.stop = threading.Event()
         self._want = threading.Event()
         self._ready = threading.Event()
@@ -259,26 +448,41 @@ class FrameReader(threading.Thread):
             log.info("RTSP 연결 중: %s", mask_url(self.url))
             cap = open_stream(self.url)
             if cap is None:
-                log.warning("연결 실패. 10초 후 재시도")
+                reason = probe_rtsp(self.url)
+                if reason != self.reason:
+                    log.warning("연결 실패 (원인: %s). 10초마다 다시 시도합니다", reason)
+                self.reason = reason
                 self.stop.wait(10)
                 continue
+            src_fps = cap.get(cv2.CAP_PROP_FPS) or 10
             log.info("연결됨 (%dx%d, %.0ffps)", cap.get(cv2.CAP_PROP_FRAME_WIDTH),
-                     cap.get(cv2.CAP_PROP_FRAME_HEIGHT), cap.get(cv2.CAP_PROP_FPS))
+                     cap.get(cv2.CAP_PROP_FRAME_HEIGHT), src_fps)
             self.connected = True
+            self.reason = None
             fail = 0
             last_ok = time.time()
+            n, n_t = 0, time.time()
             while not self.stop.is_set():
-                if not cap.grab():
+                if self.is_file:   # 시험용 파일: 실제 속도로, 끝나면 처음부터
+                    time.sleep(1 / src_fps)
+                    if not cap.grab():
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        continue
+                elif not cap.grab():
                     fail += 1
                     # 바로 실패하는 경우(연결 끊김)는 횟수로, 응답 없이 멈춘 경우는
                     # grab() 한 번이 읽기 제한시간만큼 걸리므로 시간으로 판단한다.
                     if fail > 30 or time.time() - last_ok > 15:
-                        log.warning("스트림 끊김")
+                        self.reason = "stalled" if time.time() - last_ok > 15 else "dropped"
+                        log.warning("영상 끊김 (%s)", "15초 동안 새 장면 없음" if self.reason == "stalled" else "연결 끊김")
                         break
                     time.sleep(0.1)
                     continue
                 fail = 0
                 last_ok = time.time()
+                n += 1
+                if last_ok - n_t >= 10:
+                    self.fps, n, n_t = n / (last_ok - n_t), 0, last_ok
                 if self.keep_latest or self._want.is_set():
                     ok, frame = cap.retrieve()
                     if ok and frame is not None:
@@ -342,6 +546,8 @@ def show_window(reader, view, lock):
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         if frame is None:
             line1, line2 = f"{now}   카메라 연결 중…", "연결되면 영상이 나옵니다"
+        elif v.get("msg"):
+            line1, line2 = f"{now}   {v['msg']}", ""
         elif v["smooth"] is None:
             line1, line2 = f"{now}   첫 분석 중…", ""
         else:
@@ -375,6 +581,43 @@ def show_window(reader, view, lock):
             return
 
 
+RUN_FILE = Path("logs/run_state.json")   # 지난 실행이 정상 종료였는지 (비정상 종료 진단용)
+FRESH_SEC = 40          # 사람 세기가 이 시간 넘게 상태를 새로 쓰지 못하면 '분석 지연'으로 보낸다 (옛 숫자 금지)
+FROZEN_DIFF = 0.1       # 장면 간 차이가 이보다 작으면 '같은 화면' (밤 빈 화면 실측 잡음 0.85~0.96)
+FROZEN_SEC = 60         # 같은 화면이 이만큼 계속되면 '화면 멈춤'
+BLANK_STD = 4           # 화면 밝기 편차가 이보다 작으면 단색 화면 (신호 없음·검은 화면)
+
+
+def read_prev_run():
+    """지난 실행이 어떻게 끝났는지. end: clean(정상 종료) / crash(오류) / error(시작 실패) / unclean(기록 없이 끊김)
+    gap: 지난 실행의 마지막 '살아 있음' 기록부터 지금까지 초. 처음 실행이면 None."""
+    try:
+        d = json.loads(RUN_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {"end": d.get("end") or "unclean", "gap": max(0, round(time.time() - float(d.get("alive") or time.time())))}
+
+
+def write_run(run_id, end=None):
+    try:
+        RUN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = RUN_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"run": run_id, "alive": time.time(), "end": end}), encoding="utf-8")
+        os.replace(tmp, RUN_FILE)
+    except OSError as e:
+        log.warning("실행 기록 파일을 쓸 수 없음: %s", e)
+
+
+def scene(frame):
+    """장면을 작게 줄여 채도(흑백 여부)·밝기·편차를 잰다. 줄인 흑백 장면은 '화면 멈춤' 비교용 (저장하지 않음)."""
+    import cv2
+    import numpy as np
+    small = cv2.resize(frame, (192, 108), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    sat = float(cv2.cvtColor(small, cv2.COLOR_BGR2HSV)[..., 1].mean())
+    return {"small": gray, "sat": sat, "bri": float(gray.mean()), "std": float(gray.std())}
+
+
 def main():
     ap = argparse.ArgumentParser(description="탁구장 현재 인원 세기")
     ap.add_argument("--show", action="store_true", help="감지 결과 미리보기 창 (q로 종료)")
@@ -384,7 +627,72 @@ def main():
     cfg = load_config()
     setup_logging(cfg, args.quiet)
 
+    run_id = secrets.token_hex(4)          # 이번 실행 이름 (서버가 재시작·두 대 동시 전송을 가림)
+    prev = read_prev_run()
+    write_run(run_id)
+    started = time.time()
+    pc_name = (cfg["pc_name"] or socket.gethostname())[:40]
+    log.info("시작 (버전 %s, PC %s, 지난 실행: %s)", VERSION, pc_name,
+             f"{prev['end']}, 마지막 기록 {prev['gap']}초 전" if prev else "기록 없음")
+
+    import psutil
+    proc = psutil.Process()
+    proc.cpu_percent(None)
+    diag = {"ms": deque(maxlen=10), "sat": None, "bri": None}
+    holder = {"reader": None}
+
+    def extra():
+        """보낼 때마다 덧붙이는 실행 정보와 진단 정보 (관계자 화면용)"""
+        r = holder["reader"]
+        ms = diag["ms"]
+        return {"run": run_id, "pc": pc_name, "v": VERSION, "prev": prev, "diag": {
+            "up": round(time.time() - psutil.boot_time()), "run_s": round(time.time() - started),
+            "fps": round(r.fps, 1) if r else None, "ms": round(sum(ms) / len(ms)) if ms else None,
+            "sat": diag["sat"], "bri": diag["bri"], "cpu": round(proc.cpu_percent(None)),
+            "mem": round(proc.memory_info().rss / 1e6), "fail": poster.fail_total if poster else 0}}
+
+    state = State(cfg["output_json"])
+    state.set(None, "starting")
+    if cfg["web_port"]:
+        start_web(int(cfg["web_port"]), state)
+    poster = Poster(cfg["api_url"], cfg["api_token"], extra) if cfg["api_url"] else None
+    stopping = threading.Event()
+    last_key = [("starting", None)]
+
+    def payload_of(d):
+        return {"count": d["count"], "status": d["status"], "reason": d.get("reason"),
+                "age": round(time.time() - d["updated"])}   # age: 이 상태를 몇 초 전에 정했는지
+
+    def publish(count, status, reason=None):
+        if stopping.is_set():   # 끝내는 중에는 '측정 안 함'을 덮지 않는다
+            return
+        state.set(count, status, reason)
+        if poster and (status, reason) != last_key[0]:   # 상태가 바뀌면 헬스 체크를 기다리지 않고 바로 알린다
+            with state.lock:
+                poster.send(payload_of(state.data))
+        last_key[0] = (status, reason)
+
+    def heartbeat():
+        """post_every마다 '살아 있음 + 지금 상태'를 보내고, 살아 있음 기록 파일을 새로 쓴다.
+        사람 세기가 FRESH_SEC 넘게 상태를 새로 쓰지 못했으면 옛 숫자 대신 '분석 지연'(slow)을 보낸다."""
+        warned = False
+        while not stopping.is_set():
+            with state.lock:
+                d = dict(state.data)
+            age = time.time() - d["updated"]
+            stale = age > FRESH_SEC and d["status"] not in ("starting", "stopped")
+            if stale and not warned:
+                log.warning("사람 세기가 %d초 넘게 멈춰 있습니다 (분석 지연으로 알림)", age)
+            warned = stale
+            if poster:
+                poster.send({"count": None, "status": "slow", "reason": None, "age": round(age)} if stale else payload_of(d))
+            write_run(run_id)
+            stopping.wait(float(cfg["post_every"]))
+
+    threading.Thread(target=heartbeat, daemon=True).start()   # 켜지자마자 '연결 중'을 보낸다
+
     import cv2
+    import numpy as np
     import torch
     from ultralytics import YOLO
 
@@ -392,40 +700,44 @@ def main():
     torch.set_num_threads(int(cfg["threads"]))
     cv2.setNumThreads(1)
 
-    state = State(cfg["output_json"])
-    state.set(None, "starting")
-    if cfg["web_port"]:
-        start_web(int(cfg["web_port"]), state)
-    poster = Poster(cfg["api_url"], cfg["api_token"]) if cfg["api_url"] else None
-
-    model = YOLO(cfg["model"])
+    try:
+        model = YOLO(cfg["model"])
+    except Exception as e:   # 모델 파일이 없고 내려받지도 못한 경우 등
+        log.exception("사람 검출 모델을 불러올 수 없어 끝냅니다")
+        stopping.set()
+        state.set(None, "error", "model")
+        if poster:
+            poster.send_now(payload_of(state.data))
+        write_run(run_id, "error")
+        raise SystemExit(f"모델을 불러올 수 없음: {e}")
     interval, smooth_n = float(cfg["interval"]), int(cfg["smooth_n"])
+    dark_sat = float(cfg["dark_saturation"])
     predict_kw = dict(classes=[0], conf=float(cfg["conf"]), imgsz=int(cfg["imgsz"]),
                       device="cpu", verbose=False)
+    test_slow = float(os.environ.get("PC_TEST_SLOW") or 0)
+    test_crash = int(os.environ.get("PC_TEST_CRASH") or 0)
 
-    last_post = 0.0
-    last_status = "starting"
-    stats = {"n": 0, "ms": 0.0, "since": time.time()}
-
-    def publish(count, status):
-        nonlocal last_post, last_status
-        state.set(count, status)
-        now = time.time()
-        # 상태가 바뀌면(끊김·복구) 주기와 관계없이 바로 알린다
-        if poster and (now - last_post >= cfg["post_every"] or status != last_status):
-            poster.send(dict(state.data))
-            last_post = now
-        last_status = status
-
+    stats = {"n": 0, "ms": 0.0, "dark": 0, "since": time.time()}
     reader = FrameReader(build_url(cfg), keep_latest=args.show)
+    holder["reader"] = reader
     reader.start()
     # 영상 창과 나누는 마지막 분석 결과
-    view = {"boxes": [], "raw": None, "smooth": None, "at": "-", "sec": 0.0}
+    view = {"boxes": [], "raw": None, "smooth": None, "at": "-", "sec": 0.0, "msg": ""}
     view_lock = threading.Lock()
 
     def count_loop():
-        started = time.time()
+        loop_started = time.time()
         recent = deque(maxlen=smooth_n)
+        is_dark, dark_n, lit_n = False, 0, 0
+        prev_small, same_since = None, None
+        last_frame_at = time.time()
+        counted = 0
+
+        def reset(msg):
+            recent.clear()  # 다시 세기 시작하면 예전 값과 섞지 않음
+            with view_lock:
+                view.update(boxes=[], raw=None, smooth=None, msg=msg)
+
         next_t = time.time()
         while True:
             wait = next_t - time.time()
@@ -437,18 +749,63 @@ def main():
             if frame is None:
                 # 시작 직후 카메라에 연결되는 몇 초 동안은 '끊김'이 아니라 '시작 중'으로 둔다
                 # (재시작할 때마다 끊김 기록이 통계에 쌓이지 않게)
-                if last_status == "starting" and time.time() - started < 30:
+                if last_key[0][0] == "starting" and time.time() - loop_started < 30:
+                    publish(None, "starting")
                     continue
-                if last_status != "disconnected":
-                    publish(None, "disconnected")
-                    recent.clear()  # 다시 연결되면 예전 값과 섞지 않음
-                    with view_lock:
-                        view.update(boxes=[], raw=None, smooth=None)
+                # 연결은 살아 있는데 장면이 잠깐 안 오면, 마지막 장면부터 15초까지는 상태를 새로 쓰지 않고 기다린다.
+                # (한 번 못 받았다고 바로 '멈춤'으로 바꾸면 불 꺼짐↔멈춤이 번갈아 바뀐다: 2026-12-06 B6 시험)
+                # 그동안 헬스 체크는 마지막 상태를 'age(몇 초 전에 정했는지)'와 함께 보내므로 서버가 실제 시각을 안다.
+                if reader.connected and time.time() - last_frame_at < 15:
+                    continue
+                reset("카메라 연결 안 됨")
+                prev_small, same_since = None, None
+                # 끊긴 동안에도 계속 상태를 새로 쓴다 (헬스 체크가 post_every마다 보냄)
+                publish(None, "disconnected", reader.reason or "stalled")
+                continue
+
+            last_frame_at = time.time()
+            sc = scene(frame)
+            diag.update(sat=round(sc["sat"], 1), bri=round(sc["bri"]))
+            # 1) 단색 화면: 녹화기가 카메라 신호가 없을 때 보내는 화면이거나 검은 화면
+            if sc["std"] < BLANK_STD:
+                reset("카메라 신호 없음 (단색 화면)")
+                publish(None, "disconnected", "blank")
+                continue
+            # 2) 같은 화면 반복: 영상이 멈춤 (실제 영상은 사람이 없어도 잡음 때문에 조금씩 다르다)
+            same = prev_small is not None and float(np.abs(sc["small"] - prev_small).mean()) < FROZEN_DIFF
+            prev_small = sc["small"]
+            same_since = (same_since or time.time()) if same else None
+            if same_since and time.time() - same_since >= FROZEN_SEC:
+                reset("화면 멈춤 (같은 화면 반복)")
+                publish(None, "disconnected", "frozen")
+                continue
+            # 3) 불 꺼짐: 불을 끄면 카메라가 적외선 흑백으로 바뀐다 (어둡지 않고 색만 없음, 2026-12-06 실측)
+            if sc["sat"] < dark_sat:
+                dark_n, lit_n = dark_n + 1, 0
+            else:
+                dark_n, lit_n = 0, lit_n + 1
+            fresh = last_key[0][0] not in ("ok", "dark")   # 막 시작했거나 다시 연결됨: 바로 판단
+            if not is_dark and dark_n >= (1 if fresh else 3):
+                is_dark = True
+                log.info("불 꺼짐 (흑백 화면, 채도 %.1f): 사람 세기를 쉽니다", sc["sat"])
+            elif is_dark and lit_n >= (1 if fresh else 2):
+                is_dark = False
+                log.info("불 켜짐 (채도 %.1f): 사람 세기를 다시 합니다", sc["sat"])
+            if is_dark:
+                reset("불 꺼짐 (흑백 화면): 세지 않음")
+                publish(None, "dark")
+                stats["dark"] += 1
                 continue
 
             t0 = time.perf_counter()
             r = model.predict(frame, **predict_kw)[0]
+            if test_slow:
+                time.sleep(test_slow)
             ms = (time.perf_counter() - t0) * 1000
+            counted += 1
+            if test_crash and counted >= test_crash:
+                raise RuntimeError("시험용 오류 (PC_TEST_CRASH)")
+            diag["ms"].append(ms)
             raw = len(r.boxes)
             recent.append(raw)
             smooth = int(statistics.median(recent) + 0.5)  # 2.5명 → 3명 (int()는 항상 내림)
@@ -456,15 +813,15 @@ def main():
             publish(smooth, "ok")
             with view_lock:
                 view.update(boxes=r.boxes.xyxy.tolist(), raw=raw, smooth=smooth,
-                            at=time.strftime("%H:%M:%S"), sec=ms / 1000)
+                            at=time.strftime("%H:%M:%S"), sec=ms / 1000, msg="")
 
             stats["n"] += 1
             stats["ms"] += ms
             now = time.time()
             if now - stats["since"] >= 600:  # 10분마다 상태 기록 (장시간 점검용)
-                log.info("10분 요약: 분석 %d회, 평균 %.0fms, 현재 인원 %d명, 메모리 %s",
-                         stats["n"], stats["ms"] / max(stats["n"], 1), smooth, rss_mb())
-                stats.update(n=0, ms=0.0, since=now)
+                log.info("10분 요약: 분석 %d회, 평균 %.0fms, 불 꺼짐 %d회, 현재 인원 %d명, 메모리 %s",
+                         stats["n"], stats["ms"] / max(stats["n"], 1), stats["dark"], smooth, rss_mb())
+                stats.update(n=0, ms=0.0, dark=0, since=now)
 
     def count_thread():
         try:
@@ -472,6 +829,11 @@ def main():
         except Exception:
             # 분석이 죽으면 프로그램째 끝낸다 → 작업 스케줄러가 1분 뒤 다시 시작
             log.exception("분석 중 오류로 종료합니다")
+            stopping.set()
+            state.set(None, "error", "crash")
+            if poster:
+                poster.send_now(payload_of(state.data))
+            write_run(run_id, "crash")
             os._exit(1)
 
     worker = threading.Thread(target=count_thread, daemon=True)
@@ -484,10 +846,12 @@ def main():
                 worker.join(1)
     finally:
         # 정상 종료(창 닫기, Ctrl+C, 종료 신호)를 홈페이지에 알린다 → "PC 꺼짐·인터넷 끊김"과 구분
+        stopping.set()
         reader.stop.set()
         state.set(None, "stopped")
         if poster:
-            poster.send_now(dict(state.data))
+            poster.send_now(payload_of(state.data))
+        write_run(run_id, "clean")
         log.info("종료합니다")
 
 

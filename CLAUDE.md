@@ -19,15 +19,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 받는 서버는 Cloudflare Workers + D1으로 정했다(사용자 결정 2026-12-06; fly.io는 로그인한 계정이 체험 종료라 카드가 필요해서 제외). 주소는 `https://pingpong-count.hongjeme.workers.dev`, 코드는 `worker/`(src/index.js, schema.sql, wrangler.toml)다. D1에는 `latest`(지금 값 1줄)와 `slots`(10분 단위 n/sum/max/min/down)를 두고, `/stats.json?unit=hour|day|week|month|quarter|half|year|weekday_hour`로 한국 시간 기준 집계를 낸다. 토큰은 Worker secret `API_TOKEN`과 `config.json`의 `api_token`에 같은 값으로 들어 있다(출력하지 말 것). KV는 무료 쓰기가 하루 1,000번이라 쓰지 말 것. 무료 요청 한도(하루 10만)를 넘지 않게 인원 페이지는 15초마다 읽는다.
 - Cloudflare는 Python 기본 User-Agent(`Python-urllib`)를 403(error 1010)으로 막는다. 그래서 `Poster`가 `User-Agent: PingPongPeopleCounter/1.0`을 붙인다.
 - 시작 직후 30초 동안은 프레임이 없어도 `disconnected`가 아니라 `starting`으로 둔다(재시작마다 통계에 가짜 끊김이 쌓이지 않게).
-- 페이지 구분 (2026-12-06 사용자 요청): `/`는 회원용 대시보드, `/admin/`은 관계자용 대시보드다(같은 파일 `web/dashboard.html`, 디자인은 사용자가 준 `탁구장 인원 대시보드 디자인.pdf`). 관계자용은 HTTP Basic 비밀번호(Worker secret `ADMIN_PASSWORD`, 사용자가 직접 설정)로 막는다. 비밀번호를 정하기 전에는 누구나 열린다(사용자 요청). 막을 때, 기간별 통계 `/admin/stats.json`도 같은 비밀번호가 필요하다. 회원용은 `/public.json`(오늘 10분 단위, 최근 30일 요일×시간대)과 `/now.json`만 쓴다. 혼잡도 기준은 한산 0~4, 보통 5~9, 붐빔 10명~.
-- `/now`는 사람이 읽는 문장 페이지다(사용자 요청: "현재(시각) 홍제미탁구장엔 대략 N명의 회원이 있습니다."). 30초마다 새로고침하고 "약 N초 전에 받은 숫자(최대 약 45초 전)"를 표시한다. 서버에서 문장을 만들어 넣으므로 자바스크립트 없이도, 메신저 미리보기(og:description)에도 보인다. 이름은 wrangler.toml의 `PLACE_NAME`. `/now.txt`는 같은 문장 글자만, 숫자 카드는 `/card`.
-- 상태 구분: PC는 정상 종료(창 닫기·Ctrl+C·SIGTERM/SIGBREAK) 때 `stopped`를 보낸다(`Poster.send_now`, 최대 3초). D1 `latest`에는 `since`(상태 시작 시각), `last_ok_count`/`last_ok_at`(마지막으로 센 값)이 있다(schema.sql 끝의 ALTER, 운영 DB에는 2026-12-06 적용). **측정하지 못할 때는 지난 숫자를 보여 주지 않고 상태만 그대로 쓴다(사용자 지시 2026-12-06: "썩은 정보" 금지).** 0명이면 0명, 프로그램 종료면 "측정 안 함", 카메라 끊김이면 "카메라 연결 안 됨", 2분 넘게 소식이 없으면 "측정 못함". 종료(`stopped`) 기록이 있으면 그것을 먼저 보여 준다. 시험할 때 `&`로 띄운 프로세스는 SIGINT를 무시하므로 SIGTERM으로 끈다.
-- 회원 배포는 PWA로 한다(사용자 결정 2026-12-06, 앱은 만들지 않음). `/manifest.webmanifest`, `/sw.js`, `/icons/*.png`(web/icons, wrangler `Data` 규칙). 서비스 워커는 아무것도 저장하지 않고, 인터넷이 끊기면 "연결 안 됨" 안내만 보여 준다(옛 숫자 금지). 대시보드는 받아 오기에 실패하면 "확인 못함"으로 바꾸고, 다시 화면에 나타나면 바로 새로 받는다.
+- 페이지 구분 (2026-12-07 사용자 결정, Cloudflare 무료 한도 대책): `/`는 회원 첫 화면(지금 인원·혼잡도·평소 비교, `web/index.html`), `/stats`는 회원 통계(`web/stats.html`, 자동 새로고침 없음), `/admin/`은 관계자용(`web/admin.html`)이다. 세 화면은 `web/dash.css`·`web/dash.js`를 같이 쓴다(디자인은 사용자가 준 `탁구장 인원 대시보드 디자인.pdf`). `web/`는 Cloudflare 정적 파일로 나가고(요청 수에 안 들어감, `admin.html`은 `.assetsignore`로 빼고 Worker가 비밀번호를 거쳐 내보냄), Worker는 데이터·`/now`·`/admin/`만 처리한다. **지금 인원은 보고 있는 동안만 30초마다 받고 처음 연 뒤 10분이 지나면 멈춘다(숫자를 지우고 "다시 보기")**. 주기는 서버가 `now.json`·`count.json`의 `poll`·`poll_for`로 알려 준다(Worker 환경변수 `POLL_EVERY`·`POLL_FOR`). 통계는 PC가 보낼 때 10분 칸이 바뀌면 D1 `summary`에 미리 계산해 두고(요일×시간대는 1시간마다), 회원은 그것만 읽는다. 계산과 시험 결과는 `docs/TEST.md` 10장. 관계자용은 HTTP Basic 비밀번호(Worker secret `ADMIN_PASSWORD`, 사용자가 직접 설정)로 막는다. 비밀번호를 정하기 전에는 누구나 열린다(사용자 요청). 막을 때, 기간별 통계 `/admin/stats.json`도 같은 비밀번호가 필요하다. 회원용은 `/public.json`(미리 계산한 오늘 10분 단위·최근 30일 요일×시간대, 휴대폰 5분 저장)과 `/now.json`만 쓴다. 혼잡도 기준은 한산 0~4, 보통 5~9, 붐빔 10명~.
+- `/now`는 사람이 읽는 문장 페이지다(사용자 요청: "현재(시각) 홍제미탁구장엔 대략 N명의 회원이 있습니다."). 보고 있는 동안 30초마다 새로고침하고 10분 뒤 멈춘다. "약 N초 전에 센 숫자"를 표시한다. 서버에서 문장을 만들어 넣으므로 자바스크립트 없이도, 메신저 미리보기(og:description)에도 보인다. 이름은 wrangler.toml의 `PLACE_NAME`. `/now.txt`는 같은 문장 글자만, 숫자 카드는 `/card`.
+- 상태 구분: PC는 정상 종료(창 닫기·Ctrl+C·SIGTERM/SIGBREAK) 때 `stopped`를 보낸다(`Poster.send_now`, 최대 3초). D1 `latest`에는 `since`(상태 시작 시각), `last_ok_count`/`last_ok_at`(마지막으로 센 값)이 있다(schema.sql 끝의 ALTER, 운영 DB에는 2026-12-06 적용). **측정하지 못할 때는 지난 숫자를 보여 주지 않고 상태만 그대로 쓴다(사용자 지시 2026-12-06: "썩은 정보" 금지).** 0명이면 0명, 프로그램 종료면 "측정 안 함", 불이 꺼졌으면 "불 꺼짐", 그 밖에 세지 못하면 "확인 불가"+이유 한 줄이다(2026-12-07 문구 변경, `docs/TEST.md` 4-1). 종료(`stopped`) 기록이 있으면 그것을 먼저 보여 준다. 시험할 때 `&`로 띄운 프로세스는 SIGINT를 무시하므로 SIGTERM으로 끈다.
+- 회원 배포는 PWA로 한다(사용자 결정 2026-12-06, 앱은 만들지 않음). `/manifest.webmanifest`, `/sw.js`, `/icons/*.png`(web/icons, wrangler `Data` 규칙). 서비스 워커는 아무것도 저장하지 않고, 인터넷이 끊기면 "연결 안 됨" 안내만 보여 준다(옛 숫자 금지). 대시보드는 받아 오기에 실패하면 "확인 불가"(휴대폰 오프라인/서버 연결 실패 구분)로 바꾸고, 다시 화면에 나타나면 바로 새로 받는다.
 - 대시보드는 바깥 라이브러리 없이 SVG로 그리고, 색은 한 가지 파랑(막대)과 같은 파랑의 순차 단계(히트맵)만 쓴다. `?theme=light|dark`로 색 모드를 고정해 볼 수 있다. 히트맵 시간 축은 기록이 없는 새벽을 맨 뒤로 돌린다.
 - 사각지대 (2026-12-06 21:5x 실측): 오른쪽 끝 테이블 **안쪽 자리**에 앉은 사람은 앞사람과 화면 가장자리에 가려 YOLO가 후보로도 잡지 못한다(실제 5명, 센 값 3명). conf 0.25, 겹침 허용 0.85, 그 영역 확대(+TTA) 모두 3명 그대로였다. 설정으로는 해결되지 않으며, 그 자리를 비추는 다른 카메라 채널을 함께 쓰는 것만 남은 방법이다(사용자 결정 전).
 - GitHub 비공개 저장소 `l1ll2lll3/pingpong-people-counter`(main)에 올려 두었다. 커밋 전에 비밀번호·토큰·녹화기 IP가 스테이징된 파일에 없는지 검사한다. 녹화기 IP가 기록에 남지 않게 저장소를 한 번 새로 만든 적이 있다(사용자 요청).
 - 지금 탁구장 PC에는 아직 설치하지 않았다. 이 Mac에서 프로그램을 켤 때만 Cloudflare로 숫자가 간다. D1의 `slots`에는 2026-12-06 17~18시대 시험 기록이 조금 있다(운영 전에 지울지 사용자에게 물어볼 것).
 - 아직 안 한 것: Windows 실제 설치와 CPU 측정, 홈페이지에 붙이기(링크·iframe·스크립트 중 선택), 재연결·장시간 메모리 테스트(보류).
+
+## 고장 진단·안내 (2026-12-07 0시, 사용자 승인 후 구현·시험)
+
+- 설계·문구·시험 결과는 모두 `docs/TEST.md`에 있다. 이 Mac에서 할 수 있는 시험은 모두 통과했다. 시험 중 버그 6개를 찾아 고쳤다(9-2).
+- 남은 시험은 `docs/TEST.md` 9-3에 있다.
+  - 낮: A1·A2·A6 (불 꺼짐 채도 기준값 확정)
+  - 현장: B7 카메라 전원 뽑기, C7 재부팅·잠자기
+  - C9 장시간 (보류)
+- 상태: `ok` / `dark`(불 꺼짐, 적외선 흑백 = 채도 0, YOLO 안 돌림) / `starting` / `disconnected`+`reason`(원인 코드) / `slow` / `stopped` / `error`.
+  - 시간을 정해 두고 쉬는 '야간 미측정'은 하지 않는다. 불이 꺼졌는지로 판단한다.
+- 숫자는 센 지 60초가 넘으면 숨긴다(`NUMBER_MAX_AGE`). 2분 넘게 소식이 없으면 '확인 불가'로 바꾼다.
+- 관계자 `/admin/`에 '점검' 칸이 있다(`/admin/status.json`). 카메라부터 서버까지의 연결 고리, 원인과 확인할 곳, 진단 정보, 상태 변화 기록(D1 `events`)을 보여 준다.
+- '소식 없음' 구간의 원인은 PC가 다시 보낼 때 서버가 채운다. PC는 보내기 실패 구간, `logs/run_state.json`(지난 실행 종료 방식), PC 켜진 시간을 보낸다.
+- PC가 보낼 때 run·seq를 붙인다. 서버는 늦게 도착한 옛 값을 버린다(종료 알림이 덮이지 않게).
+- **FFmpeg 옵션 `timeout;5000000`을 빼지 말 것.** 이것이 없으면 데이터가 끊긴 연결에서 `grab()`이 끝없이 기다리고 재연결도 못 한다(실측).
+- 녹화기는 LIVE555 Digest 인증이다. 원인 확인(`probe_rtsp`)은 같은 TCP 연결에서 다시 물어야 한다.
+- 운영 D1에는 `worker/migrations/003_summary.sql`까지 적용했고, Worker도 배포했다(2026-12-07 12:1x). 새 DB는 `schema.sql` 하나로 만든다.
+- 커밋은 아직 하지 않았다.
+- 확인 필요: 합성 컬러 영상으로 셀 때 메모리가 1609MB였다(불 꺼짐 때 412MB, 이전 기록 약 520MB). A1 때 실제 화면으로 다시 잴 것.
 
 ## 환경
 
@@ -60,7 +79,7 @@ npx wrangler d1 execute pingpong-count --remote --command "SELECT * FROM latest"
 - 시작할 때 `os.chdir(BASE)`를 한다. 작업 스케줄러는 System32에서 실행하므로, 상대경로(모델, count.json, logs)를 모두 스크립트 폴더 기준으로 맞추기 위해서다.
 - `OPENCV_FFMPEG_CAPTURE_OPTIONS=rtsp_transport;tcp`는 **`import cv2`보다 먼저** 설정해야 효과가 있다.
 - 로그 두 종류: `counter`(콘솔과 `logs/`의 회전 파일)와 `counter.tick`(매초 인원 출력, 콘솔 전용, `--quiet`로 끔). RTSP 주소는 `mask_url`로 비밀번호를 가린 뒤 기록한다.
-- `State`가 `count.json`(`{"count","status","updated"}`)을 쓰고, 내장 웹서버 스레드가 같은 값을 읽는다. 웹서버는 `/`(web/index.html)와 `/count.json`만 내보낸다. `web/index.html`은 Cloudflare Worker도 같이 쓴다. `Poster`는 별도 스레드로 POST를 보내서 분석 루프를 막지 않는다.
+- `State`가 `count.json`(`{"count","status","updated"}`)을 쓰고, 내장 웹서버 스레드가 같은 값을 읽는다. 웹서버는 `/`(web/card.html, 숫자 카드)와 `/count.json`만 내보낸다. `web/card.html`은 Cloudflare `/card`도 같이 쓴다. PC의 `count.json`에는 `poll`이 없으므로 PC 내장 페이지는 15초마다 멈추지 않고 받는다(탁구장에 걸어 두는 화면용). `Poster`는 별도 스레드로 POST를 보내서 분석 루프를 막지 않는다.
 - 영상 받기는 `FrameReader` 스레드가 맡는다. 여기서 `grab()`을 쉬지 않고 불러 녹화기 연결과 재연결(열기 실패 시 10초, 끊긴 뒤 5초)을 관리한다. `grab()`이 30회 연속 실패하거나 15초 동안 성공이 없으면 끊긴 것으로 본다. 분석 루프는 `interval`마다 `reader.get()`으로 최신 프레임 한 장을 요청하고, 이때만 `retrieve()`(이미지 변환)를 한다.
 - 분석은 `count_loop` 스레드에서 한다. `--show`이면 메인 스레드가 `show_window`로 영상 창을 그린다(macOS는 창을 메인 스레드에서만 그릴 수 있다). 이때 `FrameReader(keep_latest=True)`가 모든 장면을 이미지로 바꿔 `latest()`로 내준다. 녹색 상자는 마지막 분석 결과이고, 한글은 PIL로 영상 위에 검은 테두리 글자로 쓴다(불투명 띠로 덮으면 화면 맨 위의 사람이 가려진다는 사용자 지적). 영상은 1280×720 안으로 줄여 창에서 잘리지 않게 한다(글꼴은 `FONT_CANDIDATES`: Windows 맑은 고딕, Mac 애플 SD 고딕). 창 제목은 Windows에서 깨지지 않게 영어로 둔다. 분석 스레드가 예외로 죽으면 `os._exit(1)`로 끝내서 작업 스케줄러가 다시 시작하게 한다. 포트 8080이 이미 쓰이고 있으면 휴대폰 페이지 없이 계속 센다.
 - **받기와 분석을 합치지 말 것.** 분석하는 동안 `grab()`을 멈추면 녹화기가 연결을 끊는다(2026-12-06 실측: 한 장에 2~3초 걸리는 분석이면 2장 뒤 끊김, 분리한 뒤에는 60초 동안 끊김 0회).
