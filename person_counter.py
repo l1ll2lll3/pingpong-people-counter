@@ -2,7 +2,7 @@
 탁구장 현재 인원 세기 (RTSP + YOLO)
 
 녹화기 RTSP 영상에서 interval초마다 그림 한 장을 꺼내 YOLO로 사람 수를 세고,
-최근 smooth_n장의 중앙값을 '현재 인원'으로 count.json에 쓴다. 영상/프레임은 저장하지 않는다.
+최근 smooth_n장 중 smooth_rank번째로 큰 값을 '현재 인원'으로 count.json에 쓴다. 영상/프레임은 저장하지 않는다.
 불이 꺼져 화면이 흑백(적외선)이면 세지 않고 '불 꺼짐'으로, 영상을 못 받으면 원인과 함께 알린다.
 자세한 설명은 docs/TUTORIAL.md, 고장 상황과 안내 문구는 docs/TEST.md.
 
@@ -53,7 +53,10 @@ DEFAULTS = {
     "interval": 5.0,          # 몇 초마다 한 번 분석할지 (원본 크기 검사가 느려서 5초, 사용자 결정)
     "conf": 0.4,              # 낮추면 더 많이 잡지만 오검출 증가
     "imgsz": 1920,            # 원본(1920x1080) 그대로 검사 (사용자 결정). 느리면 960
-    "smooth_n": 10,           # 최근 N회 값의 중앙값을 현재 인원으로
+    "smooth_n": 12,           # 최근 N회 값을 모아 (5초 간격이면 1분, 사용자 결정 2026-12-07)
+    "smooth_rank": 3,         # 그중 이 순위로 큰 값을 현재 인원으로 (3 = 10장 중 3장 이상 보이면 셈,
+                              # 잘못 잡힌 1~2장은 무시. 들락날락하는 코치 때문에 중앙값에서 바꿈, 2026-12-07 사용자 결정)
+                              # 0이면 중앙값
     "threads": 2,             # 추론에 쓸 CPU 스레드 수 (탁구장 PC 부담 제한)
     "output_json": "count.json",
     "api_url": "",            # 홈페이지 서버 주소. 비우면 전송 안 함
@@ -757,6 +760,7 @@ def main():
         write_run(run_id, "error")
         raise SystemExit(f"모델을 불러올 수 없음: {e}")
     interval, smooth_n = float(cfg["interval"]), int(cfg["smooth_n"])
+    smooth_rank = int(cfg["smooth_rank"])
     dark_sat = float(cfg["dark_saturation"])
     zoom_regions, zoom_sz = list(cfg["zoom_regions"] or []), int(cfg["zoom_imgsz"])
     compare_log = BASE / cfg["compare_log"] if cfg["compare_log"] else None
@@ -859,12 +863,16 @@ def main():
             diag["ms"].append(ms)
             raw = len(boxes)
             recent.append(raw)
-            smooth = int(statistics.median(recent) + 0.5)  # 2.5명 → 3명 (int()는 항상 내림)
+            if smooth_rank > 0:   # rank번째로 큰 값 (모인 값이 그보다 적으면 가장 작은 값)
+                smooth = sorted(recent, reverse=True)[min(smooth_rank, len(recent)) - 1]
+            else:
+                smooth = int(statistics.median(recent) + 0.5)  # 2.5명 → 3명 (int()는 항상 내림)
             tick.info("순간 %d명 / 현재 인원 %d명  (%.0fms)", raw, smooth, ms)
             if compare_log:   # 중앙값과 '세 번째로 큰 값' 비교 기록 (숫자만)
                 third = sorted(recent, reverse=True)[min(2, len(recent) - 1)]
+                med = int(statistics.median(recent) + 0.5)
                 with open(compare_log, "a", encoding="utf-8") as fp:
-                    fp.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{raw},{smooth},{third}\n")
+                    fp.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{raw},{med},{third}\n")
             publish(smooth, "ok")
             with view_lock:
                 view.update(boxes=boxes, raw=raw, smooth=smooth,
