@@ -62,6 +62,12 @@ DEFAULTS = {
     "web_port": 8080,         # 같은 와이파이의 휴대폰용 페이지. 0이면 끔
     "log_file": "logs/person_counter.log",
     "pc_name": "",            # 관계자 화면에 보이는 이 PC 이름. 비우면 컴퓨터 이름
+    # 확대 검사할 영역 [x1, y1, x2, y2] (원본 1920x1080 기준 화소). 전체 화면 검사에서 작게 나와 놓치는 곳을
+    # 잘라 zoom_imgsz로 키워 다시 센다. 영역 안 사람은 확대 결과로 바꿔 센다 (2026-12-07 사용자 요청·실측:
+    # 오른쪽 위 안쪽 테이블은 전체 검사에서 3명을 놓쳤고 확대하면 잡힘). 빈 목록이면 확대 안 함.
+    "zoom_regions": [[1440, 0, 1920, 450]],     # 오른쪽 위 끝 (멀리 있어 작게 나오는 안쪽 테이블, 사용자 지정)
+    "zoom_imgsz": 960,
+    "compare_log": "",        # 비교 시험용: 파일 경로를 주면 매 분석마다 '시각,이번 장,중앙값,세 번째로 큰 값' 기록
     "dark_saturation": 5,     # 화면 채도 평균이 이보다 낮으면 흑백(적외선) = 불 꺼짐 (2026-12-06 밤 실측 0)
 }
 VERSION = "2026.12.07"
@@ -520,6 +526,46 @@ def load_font(size):
 SHOW_MAX_W, SHOW_MAX_H = 1280, 720   # 영상 창 최대 크기 (원본 비율 유지)
 
 
+def _overlap(p, q):
+    """두 상자가 겹친 넓이 / 작은 상자 넓이 (0~1)"""
+    ix = min(p[2], q[2]) - max(p[0], q[0])
+    iy = min(p[3], q[3]) - max(p[1], q[1])
+    small = min((p[2] - p[0]) * (p[3] - p[1]), (q[2] - q[0]) * (q[3] - q[1]))
+    return ix * iy / small if ix > 0 and iy > 0 and small > 0 else 0.0
+
+
+def _inside(b, reg):
+    """상자 b가 영역 reg 안에 들어간 비율 (0~1)"""
+    ix = min(b[2], reg[2]) - max(b[0], reg[0])
+    iy = min(b[3], reg[3]) - max(b[1], reg[1])
+    area = (b[2] - b[0]) * (b[3] - b[1])
+    return ix * iy / area if ix > 0 and iy > 0 and area > 0 else 0.0
+
+
+def detect_people(model, frame, kw, regions, zoom_sz):
+    """사람 상자 목록 [x1, y1, x2, y2]. 전체 화면을 한 번 세고, 확대 영역마다 잘라 키워 다시 센다.
+    - 거의(80% 넘게) 영역 안에 있는 전체 검사 상자는, 확대 결과에 같은 사람이 있으면 확대 결과로 바꾼다
+      (겹쳐 앉은 사람을 전체 검사가 한 상자로 묶어도 확대하면 나뉨). 확대에서 못 찾으면 그대로 둔다.
+    - 확대 상자가 이미 센 상자와 절반 넘게 겹치면 같은 사람으로 보고 더하지 않는다
+      (영역 경계에 잘려 걸친 사람이 두 번 세지지 않게)."""
+    r = model.predict(frame, **kw)[0]
+    boxes = r.boxes.xyxy.tolist()
+    h, w = frame.shape[:2]
+    for x1, y1, x2, y2 in regions:
+        x1, y1, x2, y2 = max(0, int(x1)), max(0, int(y1)), min(w, int(x2)), min(h, int(y2))
+        if x2 - x1 < 32 or y2 - y1 < 32:
+            continue
+        reg = (x1, y1, x2, y2)
+        rz = model.predict(frame[y1:y2, x1:x2], **{**kw, "imgsz": zoom_sz})[0]
+        found = [[a + x1, b + y1, c + x1, d + y1] for a, b, c, d in rz.boxes.xyxy.tolist()]
+        whole = [f for f in found if not ((f[0] <= x1 + 3 and x1 > 0) or (f[1] <= y1 + 3 and y1 > 0)
+                                          or (f[2] >= x2 - 3 and x2 < w) or (f[3] >= y2 - 3 and y2 < h))]
+        kept = [b for b in boxes
+                if not (_inside(b, reg) > 0.8 and any(_overlap(b, f) > 0.5 for f in whole))]
+        boxes = kept + [f for f in found if not any(_overlap(f, b) > 0.5 for b in kept)]
+    return boxes
+
+
 def show_window(reader, view, lock):
     """영상 창: 장면을 계속 보여 주고, 마지막 분석의 녹색 상자와 시각·인원을 그린다.
     q 또는 Esc, 창 닫기로 끝낸다. 화면은 저장하지 않는다."""
@@ -712,6 +758,11 @@ def main():
         raise SystemExit(f"모델을 불러올 수 없음: {e}")
     interval, smooth_n = float(cfg["interval"]), int(cfg["smooth_n"])
     dark_sat = float(cfg["dark_saturation"])
+    zoom_regions, zoom_sz = list(cfg["zoom_regions"] or []), int(cfg["zoom_imgsz"])
+    compare_log = BASE / cfg["compare_log"] if cfg["compare_log"] else None
+    if compare_log and not compare_log.exists():
+        compare_log.parent.mkdir(parents=True, exist_ok=True)
+        compare_log.write_text("시각,이번 장,중앙값,세 번째로 큰 값\n", encoding="utf-8")
     predict_kw = dict(classes=[0], conf=float(cfg["conf"]), imgsz=int(cfg["imgsz"]),
                       device="cpu", verbose=False)
     test_slow = float(os.environ.get("PC_TEST_SLOW") or 0)
@@ -798,7 +849,7 @@ def main():
                 continue
 
             t0 = time.perf_counter()
-            r = model.predict(frame, **predict_kw)[0]
+            boxes = detect_people(model, frame, predict_kw, zoom_regions, zoom_sz)
             if test_slow:
                 time.sleep(test_slow)
             ms = (time.perf_counter() - t0) * 1000
@@ -806,13 +857,17 @@ def main():
             if test_crash and counted >= test_crash:
                 raise RuntimeError("시험용 오류 (PC_TEST_CRASH)")
             diag["ms"].append(ms)
-            raw = len(r.boxes)
+            raw = len(boxes)
             recent.append(raw)
             smooth = int(statistics.median(recent) + 0.5)  # 2.5명 → 3명 (int()는 항상 내림)
             tick.info("순간 %d명 / 현재 인원 %d명  (%.0fms)", raw, smooth, ms)
+            if compare_log:   # 중앙값과 '세 번째로 큰 값' 비교 기록 (숫자만)
+                third = sorted(recent, reverse=True)[min(2, len(recent) - 1)]
+                with open(compare_log, "a", encoding="utf-8") as fp:
+                    fp.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{raw},{smooth},{third}\n")
             publish(smooth, "ok")
             with view_lock:
-                view.update(boxes=r.boxes.xyxy.tolist(), raw=raw, smooth=smooth,
+                view.update(boxes=boxes, raw=raw, smooth=smooth,
                             at=time.strftime("%H:%M:%S"), sec=ms / 1000, msg="")
 
             stats["n"] += 1
