@@ -556,6 +556,7 @@ async function aggregate(env, key, from, to) {
     `SELECT ${key} AS key,
             ROUND(1.0 * SUM(sum) / SUM(n), 1) AS avg,
             MAX(max) AS max,
+            MIN(min) AS min,
             ROUND(SUM(n) * 15 / 60.0) AS minutes,    -- 데이터가 있던 시간(분, 15초 간격 기준)
             SUM(down) AS down,
             SUM(dark) AS dark

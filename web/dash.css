@@ -143,3 +143,6 @@
   a.go span { color: var(--sub); font-size: 14px; }
   .basis { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
 
+/* 오늘 흐름: 최대(진한 파랑)·최소(파랑) 글자 범례 */
+.lg-max, .flow-head .lg-max { color: var(--blue-dark); font-weight: 700; }
+.lg-min, .flow-head .lg-min { color: var(--blue); font-weight: 700; }

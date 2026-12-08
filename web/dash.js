@@ -114,37 +114,51 @@
   }
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-  // ---------- 오늘 흐름 (10분 단위 영역 그래프) ----------
+  // ---------- 오늘 흐름 (시간별 최대·최소, 사이를 색으로 채움) ----------
   function renderFlow(slots) {
     const el = $("c-flow");
     if (!slots.length) { el.innerHTML = `<div class="empty">오늘 기록이 아직 없어요</div>`; return; }
-    const pts = slots.map((r) => ({ t: +r.key, v: r.avg, max: r.max, m: r.minutes })).sort((a, b) => a.t - b.t);
+    const byH = new Map();
+    for (const r of slots) {
+      const h = Math.floor(+r.key / 3600) * 3600, o = byH.get(h), lo = r.min ?? r.avg;
+      byH.set(h, o ? { t: h, max: Math.max(o.max, r.max), min: Math.min(o.min, lo), m: o.m + r.minutes }
+                   : { t: h, max: r.max, min: lo, m: r.minutes });
+    }
+    const pts = [...byH.values()].sort((a, b) => a.t - b.t);
     const today0 = Date.parse(kstDate(0) + "T00:00:00+09:00") / 1000;
     const startH = Math.min(9, Math.floor((pts[0].t - today0) / 3600));
     const endH = Math.min(24, Math.max(startH + 12, Math.ceil((nowSec() - today0) / 3600) + 1));
     const t0 = today0 + startH * 3600, t1 = today0 + endH * 3600;
-    const W = Math.max(280, el.clientWidth), H = 130, m = { l: 2, r: 8, t: 10, b: 24 };
+    const W = Math.max(280, el.clientWidth), H = 150, m = { l: 24, r: 8, t: 12, b: 24 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
-    const ymax = Math.max(5, ...pts.map((p) => p.v)) * 1.15;
-    const x = (t) => m.l + ((t + 300 - t0) / (t1 - t0)) * pw, y = (v) => m.t + ph - (v / ymax) * ph;
-    const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "오늘 10분 단위 인원 흐름" });
-    svg.append(S("line", { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, stroke: "var(--axis)" }));
-    // 기록이 20분 넘게 비면 선을 끊는다 (PC가 꺼져 있던 시간)
-    const runs = []; let run = [];
-    pts.forEach((p, i) => { if (i && p.t - pts[i - 1].t > 1200) { runs.push(run); run = []; } run.push(p); });
-    runs.push(run);
-    for (const r of runs) {
-      const line = r.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
-      if (r.length > 1) svg.append(S("path", { d: `${line}L${x(r.at(-1).t).toFixed(1)},${m.t + ph}L${x(r[0].t).toFixed(1)},${m.t + ph}Z`, fill: "var(--blue-wash)" }));
-      svg.append(S("path", { d: line, fill: "none", stroke: "var(--blue)", "stroke-width": 2, "stroke-linejoin": "round" }));
+    const raw = Math.max(4, ...pts.map((p) => p.max)), step = [1, 2, 5, 10, 20].find((s) => raw / s <= 4) || 50;
+    const ymax = Math.ceil(raw / step) * step;
+    const x = (t) => m.l + ((t + 1800 - t0) / (t1 - t0)) * pw, y = (v) => m.t + ph - (v / ymax) * ph;
+    const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "오늘 시간별 최대·최소 인원" });
+    for (let v = 0; v <= ymax; v += step) {
+      svg.append(S("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)" }));
+      const t = S("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v; svg.append(t);
     }
-    const last = pts.at(-1);
-    svg.append(S("circle", { cx: x(last.t), cy: y(last.v), r: 6, fill: "var(--blue-dark)", stroke: "var(--card)", "stroke-width": 2 }));
+    // 기록이 1시간 넘게 비면 끊는다 (PC가 꺼져 있던 시간)
+    const runs = []; let run = [];
+    pts.forEach((p, i) => { if (i && p.t - pts[i - 1].t > 3600) { runs.push(run); run = []; } run.push(p); });
+    runs.push(run);
+    const path = (r, k) => r.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`).join("");
+    for (const r of runs) {
+      const back = [...r].reverse().map((p) => `L${x(p.t).toFixed(1)},${y(p.min).toFixed(1)}`).join("");
+      svg.append(S("path", { d: `${path(r, "max")}${back}Z`, fill: "var(--blue-wash)" }));
+      svg.append(S("path", { d: path(r, "max"), fill: "none", stroke: "var(--blue-dark)", "stroke-width": 2, "stroke-linejoin": "round" }));
+      svg.append(S("path", { d: path(r, "min"), fill: "none", stroke: "var(--blue)", "stroke-width": 2, "stroke-linejoin": "round" }));
+      for (const p of r) {
+        svg.append(S("circle", { cx: x(p.t), cy: y(p.max), r: 3, fill: "var(--blue-dark)" }));
+        svg.append(S("circle", { cx: x(p.t), cy: y(p.min), r: 3, fill: "var(--blue)" }));
+      }
+    }
     for (let h = startH; h <= endH; h += 3) {
-      const tx = S("text", { x: Math.min(W - 14, Math.max(10, m.l + ((h - startH) * 3600 / (t1 - t0)) * pw)), y: H - 6, "text-anchor": "middle" });
+      const tx = S("text", { x: Math.min(W - 14, Math.max(m.l + 8, m.l + ((h - startH) * 3600 / (t1 - t0)) * pw)), y: H - 6, "text-anchor": "middle" });
       tx.textContent = `${h}시`; svg.append(tx);
     }
-    // 마우스·터치: 가장 가까운 10분 기록
+    // 마우스·터치: 가장 가까운 시간
     const ov = S("rect", { x: m.l, y: m.t, width: pw, height: ph, fill: "transparent" });
     const guide = S("line", { y1: m.t, y2: m.t + ph, stroke: "var(--axis)", "stroke-dasharray": "3 3", visibility: "hidden" });
     svg.append(guide, ov);
@@ -153,7 +167,7 @@
       return pts.reduce((a, b) => (Math.abs(x(b.t) - px) < Math.abs(x(a.t) - px) ? b : a));
     };
     const on = (e) => { const p = near(e); guide.setAttribute("x1", x(p.t)); guide.setAttribute("x2", x(p.t)); guide.setAttribute("visibility", "visible");
-      showTip(e, `<span class="m">${hm(p.t)}~${hm(p.t + 600)}</span><br><b>평균 ${f1(p.v)}명</b> · 최대 ${p.max}명`); };
+      showTip(e, `<span class="m">${hm(p.t)}~${hm(p.t + 3600)}</span><br><b>최대 ${p.max}명</b> · 최소 ${Math.round(p.min)}명`); };
     ov.setAttribute("data-hit", 1);
     ov.addEventListener("pointermove", on); ov.addEventListener("pointerdown", on);
     ov.addEventListener("pointerleave", () => { guide.setAttribute("visibility", "hidden"); hideTip(); });
