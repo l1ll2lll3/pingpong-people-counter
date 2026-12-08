@@ -55,6 +55,9 @@
     border-top: 8px solid var(--ink); transform: translateX(-6px); transition: left .3s; }
   .compare { font-size: 15px; margin: 18px 0 0; line-height: 1.5; word-break: keep-all; }
   .compare .muted { color: var(--sub); font-size: 13px; display: block; margin-top: 2px; }
+  .weather { font-size: 14px; margin: 10px 0 0; color: var(--sub); }
+  .weather .muted { font-size: 12px; }
+  .weather a { color: inherit; }
   .flow-head { display: flex; justify-content: space-between; margin: 22px 0 6px; font-size: 13px; }
   .flow-head b { font-size: 14px; }
   .flow-head span { color: var(--sub); }
@@ -139,3 +142,4 @@
   a.go b { font-size: 16px; }
   a.go span { color: var(--sub); font-size: 14px; }
   .basis { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
+

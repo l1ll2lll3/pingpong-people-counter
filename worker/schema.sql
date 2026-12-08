@@ -48,3 +48,11 @@ CREATE TABLE IF NOT EXISTS summary (
   data TEXT NOT NULL,      -- JSON
   at   INTEGER NOT NULL    -- 어디까지의 기록으로 계산했나 (UTC 초, 10분 칸 경계)
 );
+-- 홍제동 날씨 1시간마다 (Worker 예약 실행, Open-Meteo)
+CREATE TABLE IF NOT EXISTS weather (
+  hour   INTEGER PRIMARY KEY,  -- 정시 (UTC 초, 3600의 배수)
+  temp   REAL,                 -- 기온 °C
+  precip REAL,                 -- 강수량 mm (Open-Meteo current.precipitation)
+  code   INTEGER,              -- 날씨 코드 (WMO: 0 맑음, 61 비, 71 눈 …)
+  at     INTEGER NOT NULL      -- 받은 시각 (UTC 초)
+);

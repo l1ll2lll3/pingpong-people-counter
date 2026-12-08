@@ -25,5 +25,9 @@ database_id = "da843dbe-9ebd-4451-9f82-d858535d8d44"
 # 토큰은 여기 쓰지 않는다: npx wrangler secret put API_TOKEN  (이 Mac 시험은 .dev.vars)
 
 
+# 1시간마다 홍제동 날씨 기록 (UTC 기준 매시 7분, src/index.js fetchWeather)
+[triggers]
+crons = ["7 * * * *"]
+
 [vars]
 PLACE_NAME = "홍제미탁구장"   # 문장 페이지에 쓰는 이름

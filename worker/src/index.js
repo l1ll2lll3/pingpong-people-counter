@@ -32,6 +32,36 @@ const POLL_FOR = 600;
 const poll = (env) => ({ poll: Number(env.POLL_EVERY) || POLL_EVERY, poll_for: Number(env.POLL_FOR) || POLL_FOR });
 
 const SLOT_SEC = 600;          // 10분
+
+// 날씨: 1시간마다 예약 실행(wrangler.toml [triggers])으로 홍제동 현재 날씨를 받아 D1 weather에 쌓는다.
+// 날씨에 따라 오는 사람 수가 다른지 보려는 기록이다 (2026-12-07 사용자 요청). 키가 필요 없는 Open-Meteo
+// (비상업 무료, 출처 표시 CC BY 4.0). 회원 화면에는 now.json에 붙여 보낸다 (요청 수 증가 없음).
+const WEATHER_URL = "https://api.open-meteo.com/v1/forecast?latitude=37.589&longitude=126.944"
+  + "&current=temperature_2m,precipitation,weather_code&timezone=Asia%2FSeoul";
+const WEATHER_MAX_AGE = 2 * 3600;   // 이보다 오래된 날씨는 보여 주지 않는다 (옛 정보 금지)
+function weatherText(c) {
+  if (c === 0) return "맑음";
+  if (c === 1) return "대체로 맑음";
+  if (c === 2) return "구름 조금";
+  if (c === 3) return "흐림";
+  if (c === 45 || c === 48) return "안개";
+  if (c >= 51 && c <= 57) return "이슬비";
+  if (c >= 61 && c <= 67) return "비";
+  if (c >= 71 && c <= 77) return "눈";
+  if (c >= 80 && c <= 82) return "소나기";
+  if (c === 85 || c === 86) return "눈";
+  if (c >= 95) return "뇌우";
+  return "";
+}
+async function fetchWeather(env) {
+  const res = await fetch(WEATHER_URL, { headers: { "User-Agent": "PingPongPeopleCounter/1.0" } });
+  if (!res.ok) throw new Error(`weather http ${res.status}`);
+  const c = (await res.json()).current || {};
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare("INSERT OR REPLACE INTO weather (hour, temp, precip, code, at) VALUES (?1, ?2, ?3, ?4, ?5)")
+    .bind(now - (now % 3600), num(c.temperature_2m), num(c.precipitation), Number.isInteger(c.weather_code) ? c.weather_code : null, now)
+    .run();
+}
 const MAX_BODY = 4096;
 // ok: 숫자 / dark: 불 꺼짐(적외선 흑백) / starting: 시작 중 / disconnected: 카메라 문제(reason에 원인)
 // slow: 사람 세기 지연 / stopped: 정상 종료 / error: 시작 실패·오류 종료
@@ -279,11 +309,15 @@ const WD = ["일", "월", "화", "수", "목", "금", "토"];
 async function sentence(env, withUsual = false) {
   const place = env.PLACE_NAME || "탁구장";
   const q = [env.DB.prepare("SELECT count, status, reason, updated, since, measured FROM latest WHERE id = 1")];
-  if (withUsual) q.push(env.DB.prepare("SELECT data FROM summary WHERE key = 'heat'"));
-  const [r0, r1] = await env.DB.batch(q);
+  if (withUsual) q.push(env.DB.prepare("SELECT data FROM summary WHERE key = 'heat'"),
+                      env.DB.prepare("SELECT temp, precip, code, at FROM weather ORDER BY hour DESC LIMIT 1"));
+  const [r0, r1, r2] = await env.DB.batch(q);
   const row = r0.results[0], heat = r1?.results[0] ? JSON.parse(r1.results[0].data).rows : [];
   const now = Math.floor(Date.now() / 1000);
   const out = { ok: false, state: "기록 없음", line: "", last: "", age: 0, details: [], note: "", place, status: "nodata", reason: null };
+  const w = r2?.results[0];
+  if (w && now - w.at < WEATHER_MAX_AGE && w.temp != null)
+    out.weather = { temp: w.temp, precip: w.precip, text: weatherText(w.code), at: w.at };
   if (!row) { out.line = `${place} 인원 기록이 아직 없어요.`; return out; }
   Object.assign(out, row);
 
@@ -596,6 +630,9 @@ function adminPage() {
 }
 
 export default {
+  async scheduled(event, env, ctx) {   // 1시간마다 날씨 기록
+    ctx.waitUntil(fetchWeather(env).catch((e) => console.error("weather", e)));
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;

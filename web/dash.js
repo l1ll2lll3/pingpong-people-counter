@@ -86,6 +86,18 @@
       marker.hidden = true;
     }
     renderCompare(d);
+    renderWeather(d);
+  }
+
+  /** 홍제동 날씨 한 줄 (서버가 1시간마다 받아 now.json에 함께 보냄, 2시간 넘은 것은 안 옴) */
+  function renderWeather(d) {
+    const el = $("weather"), w = d.weather;
+    if (!el) return;
+    if (!w) { el.hidden = true; return; }
+    const rain = w.precip > 0 ? ` (${w.precip}mm)` : "";
+    el.innerHTML = `홍제동 ${Math.round(w.temp)}°C${w.text ? ` · ${esc(w.text)}` : ""}${rain}`
+      + ` <span class="muted">${hm(w.at)} · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></span>`;
+    el.hidden = false;
   }
 
   /** 평소(최근 30일 같은 요일·시간대, 서버가 now.json에 함께 보냄)와 비교하는 문장 */

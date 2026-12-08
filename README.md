@@ -28,7 +28,7 @@
 | `person_counter.py` | 본 프로그램 (한 파일) |
 | `requirements.txt` | 필요한 Python 패키지 목록 |
 | `config.example.json` | 설정 예시. `config.json`으로 복사해서 고쳐 씀 |
-| `web/index.html` | 회원 첫 화면 `/` (지금 인원·혼잡도·평소 비교). 보고 있는 동안 30초마다, 10분 뒤 멈춤 |
+| `web/index.html` | 회원 첫 화면 `/` (지금 인원·혼잡도·평소 비교·날씨). 보고 있는 동안 30초마다, 10분 뒤 멈춤 |
 | `web/stats.html` | 회원 통계 `/stats` (오늘 흐름, 요일×시간대). 열 때 한 번만 받음 |
 | `web/admin.html` | 관계자 화면 `/admin/` (점검, 기간별 통계). 비밀번호를 거쳐 Worker가 내보냄 |
 | `web/dash.css`, `web/dash.js` | 위 세 화면이 같이 쓰는 모양과 동작 |
@@ -200,14 +200,14 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 탁구장 PC에 외부 접속 포트를 열지 않습니다. 대신 PC가 인터넷의 작은 서버(Cloudflare Worker)로 숫자만 보내고, 사람들은 그 서버에서 인원을 봅니다. 받은 숫자는 10분 단위로 모아 D1 데이터베이스에 저장하므로, 나중에 주·월·분기·반기·년 단위로 분석할 수 있습니다.
 
 ```
-[탁구장 PC] ──15초마다 HTTPS POST (숫자 + 토큰)──▶ [Cloudflare Worker] ──▶ D1 (latest, slots, summary, events)
+[탁구장 PC] ──15초마다 HTTPS POST (숫자 + 토큰)──▶ [Cloudflare Worker] ──▶ D1 (latest, slots, summary, events, weather)
                                                            ◀── 휴대폰·홈페이지 (/, /stats, /now, /count.json)
 ```
 
 | 주소 | 누가 | 내용 |
 |---|---|---|
 | `POST /api/count` | 탁구장 PC만 (`Authorization: Bearer <토큰>`) | 인원 숫자 보내기 |
-| `GET /` | 누구나 (회원용) | **첫 화면** (정적 파일): 지금 인원·혼잡도(한산 0~4 / 보통 5~9 / 붐빔 10명~)·평소와 비교 |
+| `GET /` | 누구나 (회원용) | **첫 화면** (정적 파일): 지금 인원·혼잡도(한산 0~4 / 보통 5~9 / 붐빔 10명~)·평소와 비교·홍제동 날씨 |
 | `GET /stats` | 누구나 (회원용) | **통계** (정적 파일): 오늘 흐름·요일×시간대. 자동 새로고침 없음 |
 | `GET /admin/` | 관계자 (비밀번호) | **점검**(카메라→서버 연결 고리, 원인과 확인할 곳, 진단 정보, 상태 변화 기록) + 회원용 내용 + 오늘 평균·최대, 최근 7일, 기간별(시간~년) 추이와 표(카메라 문제·불 꺼짐 시간) |
 | `GET /admin/status.json` | 관계자 (비밀번호) | 점검 칸 데이터 |
@@ -215,7 +215,7 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `GET /now.txt` | 누구나 | 같은 문장, 글자만 |
 | `GET /card` | 누구나 | 숫자 카드 (정적 파일 `web/card.html`) |
 | `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…,"poll":30,"poll_for":600}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
-| `GET /now.json` | 누구나 | 지금 상태와 문장, 평소(같은 요일·시간대) 평균 `usual`, 새로 받는 주기 `poll`·`poll_for` |
+| `GET /now.json` | 누구나 | 지금 상태와 문장, 평소(같은 요일·시간대) 평균 `usual`, 홍제동 날씨 `weather`(2시간 넘은 것은 빠짐), 새로 받는 주기 `poll`·`poll_for` |
 | `GET /public.json` | 누구나 | 오늘 10분 단위, 최근 30일 요일×시간대. 서버가 미리 계산해 둔 것 (휴대폰 5분 저장) |
 | `GET /admin/stats.json` | 관계자 (비밀번호) | 기간별 평균·최대 인원 (아래 "통계") |
 | `GET /healthz` | 누구나 | 서버 상태 확인 |
@@ -224,6 +224,7 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - 토큰이 틀리면 거절하고(401), 인원이 0~200 정수가 아니거나 형식이 틀린 값도 거절합니다(400).
 - 문장의 탁구장 이름은 `worker/wrangler.toml`의 `PLACE_NAME`입니다. 측정하지 못할 때는 지난 숫자를 보여 주지 않고 지금 상태만 씁니다. 숫자는 센 지 60초가 넘으면 숨깁니다. 상황별 회원·관계자 문구는 `docs/TEST.md` 4장에 있습니다.
 - 코드는 `worker/src/index.js`, 표 구조는 `worker/schema.sql`(새로 만들 때), 이미 만든 DB의 변경은 `worker/migrations/`(아직 적용하지 않은 파일만 `--remote --file`로 실행), 설정은 `worker/wrangler.toml`입니다. 상태 변화 기록(`events`)은 바뀔 때만 한 줄씩 쓰고 90일 지나면 지웁니다.
+- 날씨: 날씨에 따라 오는 사람 수가 다른지 보려고, Worker가 1시간마다(`wrangler.toml` `[triggers]`, 매시 7분) [Open-Meteo](https://open-meteo.com/)에서 홍제동 현재 기온·강수량·날씨 코드를 받아 D1 `weather`에 쌓습니다. 키가 필요 없고 비상업 무료이며 출처 표시(CC BY 4.0)가 조건입니다. 회원 첫 화면에 한 줄로 보여 줍니다.
 
 ### 무료 한도 (Cloudflare Workers Free)
 
