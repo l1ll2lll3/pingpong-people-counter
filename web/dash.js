@@ -300,7 +300,11 @@
     ["fps", "받는 영상", (v) => v + "fps"], ["ms", "사람 세기", (v) => (v / 1000).toFixed(1) + "초/장"], ["sat", "화면 채도", (v) => v],
     ["bri", "밝기", (v) => v], ["cpu", "CPU", (v) => v + "%"], ["mem", "메모리", (v) => v + "MB"], ["fail", "보내기 실패", (v) => v + "번"]];
   function dur(s) { s = Math.round(s); return s < 3600 ? Math.max(1, Math.round(s / 60)) + "분" : s < 86400 ? Math.floor(s / 3600) + "시간" : Math.floor(s / 86400) + "일"; }
-  function dayTime(sec) { const d = kst(sec), t = kst(nowSec()); return (d.toISOString().slice(0, 10) === t.toISOString().slice(0, 10) ? "" : `${d.getUTCMonth() + 1}/${d.getUTCDate()} `) + hm(sec); }
+  function dayTime(sec) {   // 오늘 "22:55", 어제 "어제 22:55", 그 전 "12/6 22:55" (화면을 연 때 기준)
+    const day = (x) => kst(x).toISOString().slice(0, 10), d = kst(sec);
+    const pre = day(sec) === day(nowSec()) ? "" : day(sec) === day(nowSec() - 86400) ? "어제 " : `${d.getUTCMonth() + 1}/${d.getUTCDate()} `;
+    return pre + hm(sec);
+  }
   function renderCheck(d) {
     $("chain").innerHTML = d.chain.map((c) => `<span class="lk ${c.st}"><i></i>${esc(c.name)}${c.note ? ` <small>${esc(c.note)}</small>` : ""}</span>`).join('<span class="ar">→</span>');
     $("cause").textContent = d.cause; $("action").textContent = d.action || "";

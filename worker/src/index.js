@@ -63,6 +63,35 @@ async function fetchWeather(env) {
     .run();
 }
 const MAX_BODY = 4096;
+
+// 불 꺼짐 사이에 끼인 연결 끊김·시작 중·종료·소식 없음이 한 번에 이만큼 이하면 같은 꺼짐으로 이어 본다 (2026-12-08 사용자 요청:
+// 밤새 꺼져 있는데 아침 연결 끊김 뒤 "08:15부터"로 바뀌었음. 실제로는 전날 22:55부터)
+const DARK_JOIN = 30 * 60;
+/**
+ * 지금(now) 불 꺼짐이 됐을 때, 이 꺼짐이 처음 시작된 시각. events의 상태 변화를 최근부터 거꾸로 본다.
+ * 그 사이 불이 켜져 있었으면(ok·slow) 거기서 멈추고, 끼인 구간이 DARK_JOIN을 넘어도 멈춘다 (그동안 켜졌다 꺼졌을 수 있다).
+ * away0: 지금 막 끝난 '소식 없음' 길이 (그 기록은 아직 events에 없다)
+ */
+async function darkStart(env, now, away0) {
+  const { results } = await env.DB.prepare(
+    "SELECT at, kind, data FROM events WHERE kind IN ('state', 'gap') AND at > ?1 ORDER BY at DESC, id DESC LIMIT 300"
+  ).bind(now - 3 * 86400).all();
+  let since = now, end = now, away = away0, silentIn = 0;   // end: 보고 있는 구간의 끝, silentIn: 그 구간 안의 소식 없음
+  for (const e of results) {
+    const d = JSON.parse(e.data || "{}");
+    if (e.kind === "gap") { silentIn += Math.max(0, (d.to ?? e.at) - e.at); continue; }
+    if (d.to === "ok" || d.to === "slow") break;
+    if (d.to === "dark") {
+      if (away > DARK_JOIN || silentIn > DARK_JOIN) break;
+      since = e.at; away = 0;
+    } else {
+      away += end - e.at;
+      if (away > DARK_JOIN) break;
+    }
+    silentIn = 0; end = e.at;
+  }
+  return since;
+}
 // ok: 숫자 / dark: 불 꺼짐(적외선 흑백) / starting: 시작 중 / disconnected: 카메라 문제(reason에 원인)
 // slow: 사람 세기 지연 / stopped: 정상 종료 / error: 시작 실패·오류 종료
 const STATUSES = new Set(["ok", "dark", "disconnected", "starting", "slow", "stopped", "error"]);
@@ -242,7 +271,9 @@ async function receive(request, env, ctx) {
     events.push([now, "state", { from: p ? (silent ? "silent" : p.status) : null, fromReason: p && !silent ? p.reason : null, to: d.status, reason: d.reason }]);
   }
 
-  const since = p && p.status === d.status && !silent && p.since ? p.since : now;
+  let since = p && p.status === d.status && !silent && p.since ? p.since : now;
+  // 불 꺼짐으로 돌아왔는데 그 사이가 잠깐의 연결 끊김·다시 시작뿐이면 처음 꺼진 시각을 이어 쓴다
+  if (p && d.status === "dark" && since === now) since = await darkStart(env, now, silent ? gap : 0);
   const ok = d.status === "ok";
   const stmts = [
     env.DB.prepare(
@@ -284,12 +315,14 @@ async function current(env) {
   return json({ ...(row || { count: null, status: "nodata", updated: 0 }), ...poll(env) });
 }
 
-/** UTC 초 → 한국 시각 글자. 오늘이면 "17:45", 아니면 "12월 5일 17:45" */
+/** UTC 초 → 한국 시각 글자 (요청을 받은 때 기준). 오늘이면 "17:45", 어제면 "어제 17:45", 그 전이면 "12월 5일 17:45" */
 function kstTime(sec) {
   const d = new Date(sec * 1000 + 9 * 3600e3), today = new Date(Date.now() + 9 * 3600e3);
   const hm = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
-  const sameDay = d.toISOString().slice(0, 10) === today.toISOString().slice(0, 10);
-  return sameDay ? hm : `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${hm}`;
+  const day = (x) => x.toISOString().slice(0, 10);
+  if (day(d) === day(today)) return hm;
+  if (day(d) === day(new Date(today.getTime() - 86400e3))) return `어제 ${hm}`;
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${hm}`;
 }
 
 /** 걸린 시간 글자: "5분", "2시간 10분", "3일" */
