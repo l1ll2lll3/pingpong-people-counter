@@ -279,8 +279,10 @@
     if (solid.length >= 2) {
       const a = solid.reduce((x, y) => (y.avg < x.avg ? y : x)), b = solid.reduce((x, y) => (y.avg > x.avg ? y : x));
       const nm = (r) => `${WD[+r.key[0]]}요일 ${+r.key.slice(2)}시`;
-      $("ins-lo").textContent = nm(a); $("ins-lo-s").textContent = `평균 ${f1(a.avg)}명`;
-      $("ins-hi").textContent = nm(b); $("ins-hi-s").textContent = `평균 ${f1(b.avg)}명`;
+      // 고르는 기준은 평균, 보여 주는 것은 그 시간대의 최대·최소 (2026-12-08 사용자 결정). min이 없는 옛 계산이면 최대만
+      const range = (r) => (r.min != null ? `최대 ${r.max}명 · 최소 ${r.min}명` : `최대 ${r.max}명`);
+      $("ins-lo").textContent = nm(a); $("ins-lo-s").textContent = range(a);
+      $("ins-hi").textContent = nm(b); $("ins-hi-s").textContent = range(b);
       $("insights").hidden = false;
     } else $("insights").hidden = true;
   }
