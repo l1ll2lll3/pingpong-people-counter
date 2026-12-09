@@ -42,6 +42,7 @@
 | `docs/SCREENS.md` | 회원·관계자 화면의 숫자·그래프·문구가 각각 무엇인지 |
 | `docs/KAKAO.md` | 단톡방 공지 문구와 미리보기 그림(`web/og.png`), 올리는 순서 |
 | `docs/TEST.md` | 고장 상황별 동작, 회원·관계자 안내 문구, 시험 방법과 결과 |
+| `docs/DB.md` | D1 데이터베이스 표 구조와 용량(1년에 얼마나 커지는지, 무료 한도와 비교) |
 | `worker/` | 인터넷의 받는 서버 (Cloudflare Workers + D1). 아래 "홈페이지 연동" 참고 |
 | `docs/example.jpg` | README 예시 그림 (얼굴 모자이크) |
 
