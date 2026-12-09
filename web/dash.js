@@ -388,6 +388,22 @@
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => {
     if (cache.slots) renderFlow(cache.slots); if (cache.trend) renderTrend(cache.trend); if (cache.heat) renderHeat(cache.heat); }, 150); });
 
+  // 카카오톡 안 브라우저: 홈 화면에 추가가 안 되므로 바깥 브라우저로 여는 안내 (회원 화면만)
+  if (!ADMIN && /KAKAOTALK/i.test(navigator.userAgent) && !sessionStorage.getItem("kakao-hide")) {
+    const box = document.createElement("div");
+    box.className = "card inapp";
+    box.innerHTML = `<button class="x" aria-label="닫기">×</button>
+      <b>카카오톡 안에서 열었어요</b>
+      <p>홈 화면에 아이콘을 만들려면 사파리(아이폰)나 크롬(안드로이드)으로 여세요.</p>
+      <button class="btn open">다른 브라우저로 열기</button>
+      <p class="hint">버튼이 안 되면 카카오톡 화면의 메뉴(⋮ 또는 공유)에서 '다른 브라우저로 열기'를 누르세요.</p>`;
+    box.querySelector(".open").addEventListener("click", () => {
+      location.href = "kakaotalk://web/openExternal?url=" + encodeURIComponent(location.href);
+    });
+    box.querySelector(".x").addEventListener("click", () => { sessionStorage.setItem("kakao-hide", "1"); box.remove(); });
+    document.querySelector(".wrap").prepend(box);
+  }
+
   if (PAGE !== "stats") startLive();                 // 지금 인원 (관계자는 점검 칸도)
   if (PAGE !== "now") { loadStats(); if (ADMIN) loadTrend(); }   // 통계는 열 때 한 번만
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
