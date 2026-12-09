@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>홍제미탁구장 인원 보기 안내문</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 210mm; height: 297mm; }
+  body {
+    font-family: "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    color: #111; background: #fff;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 22mm 18mm 16mm; text-align: center;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .place { font-size: 15pt; font-weight: 700; color: #2f86eb; letter-spacing: .02em; }
+  h1 { font-size: 34pt; line-height: 1.25; margin-top: 4mm; letter-spacing: -.01em; }
+  .sub { font-size: 14pt; color: #555; margin-top: 4mm; }
+  .qr { margin-top: 12mm; padding: 6mm; border: 1.2mm solid #2f86eb; border-radius: 6mm; }
+  .qr img { width: 92mm; height: 92mm; display: block; image-rendering: pixelated; }
+  .scan { font-size: 17pt; font-weight: 700; margin-top: 7mm; }
+  .home {
+    margin-top: 12mm; width: 100%; border-radius: 5mm; background: #d9e9fc;
+    padding: 7mm 8mm; display: flex; align-items: center; gap: 7mm; text-align: left;
+  }
+  .home img { width: 22mm; height: 22mm; border-radius: 5mm; flex: none; }
+  .home b { font-size: 15pt; display: block; margin-bottom: 2.5mm; }
+  .home p { font-size: 12.5pt; line-height: 1.6; }
+  .home .k { font-weight: 700; color: #0f4a96; }
+  .note { font-size: 11pt; color: #666; margin-top: 6mm; line-height: 1.6; }
+  .url { margin-top: auto; font-size: 10pt; color: #888; }
+</style>
+</head>
+<body>
+  <div class="place">홍제미탁구장</div>
+  <h1>지금 탁구장에<br>몇 명 있을까?</h1>
+  <p class="sub">오기 전에 휴대폰으로 확인하세요</p>
+
+  <div class="qr"><img src="qr.svg" alt="QR 코드"></div>
+  <p class="scan">휴대폰 카메라로 비춰 보세요</p>
+
+  <div class="home">
+    <img src="../web/icons/icon-512.png" alt="">
+    <div>
+      <b>홈 화면에 추가하면 앱처럼 열려요</b>
+      <p><span class="k">아이폰</span> 사파리 아래 공유 버튼 → 홈 화면에 추가</p>
+      <p><span class="k">안드로이드</span> 크롬 오른쪽 위 ⋮ → 홈 화면에 추가</p>
+    </div>
+  </div>
+  <p class="note">카카오톡에서 열렸다면 오른쪽 위 메뉴에서 ‘다른 브라우저로 열기’를 먼저 눌러 주세요.</p>
+
+  <p class="url">pingpong-count.hongjeme.workers.dev</p>
+</body>
+</html>
