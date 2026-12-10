@@ -71,9 +71,10 @@ DEFAULTS = {
     "zoom_regions": [[1440, 0, 1920, 450]],     # 오른쪽 위 끝 (멀리 있어 작게 나오는 안쪽 테이블, 사용자 지정)
     "zoom_imgsz": 960,
     "compare_log": "",        # 비교 시험용: 파일 경로를 주면 매 분석마다 '시각,이번 장,중앙값,세 번째로 큰 값' 기록
-    "dark_saturation": 5,     # 화면 채도 평균이 이보다 낮으면 흑백(적외선) = 불 꺼짐 (2026-12-06 밤 실측 0)
+    "dark_saturation": 5,     # 화면 채도 평균이 이보다 낮으면 흑백(적외선) 화면 (2026-12-06 밤 실측 0)
+    "dark_check_every": 120,  # 흑백이라 쉬는 동안에도 이 초마다 사람이 있는지 본다 (2026-12-10 사용자 결정 2분)
 }
-VERSION = "2026.12.07"
+VERSION = "2026.12.10"
 
 # 시험용 (환경변수로만 켠다. 평소에는 쓰지 않음)
 #   PC_TEST_SLOW=초      사람 세기 한 번마다 이만큼 더 걸리게 (분석 지연 시험)
@@ -762,6 +763,7 @@ def main():
     interval, smooth_n = float(cfg["interval"]), int(cfg["smooth_n"])
     smooth_rank = int(cfg["smooth_rank"])
     dark_sat = float(cfg["dark_saturation"])
+    dark_check = float(cfg["dark_check_every"])
     zoom_regions, zoom_sz = list(cfg["zoom_regions"] or []), int(cfg["zoom_imgsz"])
     compare_log = BASE / cfg["compare_log"] if cfg["compare_log"] else None
     if compare_log and not compare_log.exists():
@@ -783,7 +785,10 @@ def main():
     def count_loop():
         loop_started = time.time()
         recent = deque(maxlen=smooth_n)
-        is_dark, dark_n, lit_n = False, 0, 0
+        # bw: 화면이 흑백(적외선)임. is_dark: 흑백이고 사람도 없어 '불 꺼짐'으로 쉬는 중
+        # (2026-12-10: 사람이 있는데도 카메라가 10:13까지 흑백이었다. 흑백만으로는 불이 꺼졌는지 모른다)
+        bw, is_dark, dark_n, lit_n = False, False, 0, 0
+        probe_at, hits, last_smooth = 0.0, 0, 0
         prev_small, same_since = None, None
         last_frame_at = time.time()
         counted = 0
@@ -834,18 +839,35 @@ def main():
                 reset("화면 멈춤 (같은 화면 반복)")
                 publish(None, "disconnected", "frozen")
                 continue
-            # 3) 불 꺼짐: 불을 끄면 카메라가 적외선 흑백으로 바뀐다 (어둡지 않고 색만 없음, 2026-12-06 실측)
+            # 3) 불 꺼짐: 불을 끄면 카메라가 적외선 흑백으로 바뀐다 (어둡지 않고 색만 없음, 2026-12-06 실측).
+            #    다만 불을 켜도 카메라가 늦게 컬러로 바뀌는 날이 있어, 흑백이면서 사람도 없어야 '불 꺼짐'으로 본다.
             if sc["sat"] < dark_sat:
                 dark_n, lit_n = dark_n + 1, 0
             else:
                 dark_n, lit_n = 0, lit_n + 1
             fresh = last_key[0][0] not in ("ok", "dark")   # 막 시작했거나 다시 연결됨: 바로 판단
-            if not is_dark and dark_n >= (1 if fresh else 3):
-                is_dark = True
-                log.info("불 꺼짐 (흑백 화면, 채도 %.1f): 사람 세기를 쉽니다", sc["sat"])
-            elif is_dark and lit_n >= (1 if fresh else 2):
-                is_dark = False
+            now = time.time()
+            if not bw and dark_n >= (1 if fresh else 3):
+                bw = True
+                if last_smooth and not fresh:   # 사람이 있는 채로 흑백이 됨: 흑백 화면으로 계속 센다
+                    log.info("흑백 화면 (채도 %.1f)이지만 사람이 있어 계속 셉니다", sc["sat"])
+                else:
+                    is_dark, hits = True, 0
+                    probe_at = now if fresh else now + dark_check   # 막 켰으면 바로 한 번 본다
+                    log.info("불 꺼짐 (흑백 화면, 채도 %.1f): 사람 세기를 쉽니다", sc["sat"])
+            elif bw and lit_n >= (1 if fresh else 2):
+                bw = is_dark = False
                 log.info("불 켜짐 (채도 %.1f): 사람 세기를 다시 합니다", sc["sat"])
+            if is_dark and now >= probe_at:
+                # 쉬는 동안에도 dark_check초마다 사람을 본다. 잡히면 다음 장(interval 뒤)도 보고, 3장 연달아면 다시 센다
+                found = len(detect_people(model, frame, predict_kw, zoom_regions, zoom_sz))
+                hits = hits + 1 if found else 0
+                probe_at = now if found else now + dark_check
+                if hits >= 3:
+                    is_dark = False
+                    reset("")
+                    log.info("흑백 화면이지만 사람이 보여 (%d명) 사람 세기를 다시 합니다", found)
+                    continue
             if is_dark:
                 reset("불 꺼짐 (흑백 화면): 세지 않음")
                 publish(None, "dark")
@@ -874,6 +896,10 @@ def main():
                 with open(compare_log, "a", encoding="utf-8") as fp:
                     fp.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{raw},{med},{third}\n")
             publish(smooth, "ok")
+            last_smooth = smooth
+            if bw and len(recent) == smooth_n and smooth == 0:   # 흑백이고 1분 동안 사람 없음 → 불 꺼짐
+                is_dark, hits, probe_at = True, 0, time.time() + dark_check
+                log.info("불 꺼짐 (흑백 화면이고 사람 없음): 사람 세기를 쉽니다")
             with view_lock:
                 view.update(boxes=boxes, raw=raw, smooth=smooth,
                             at=time.strftime("%H:%M:%S"), sec=ms / 1000, msg="")

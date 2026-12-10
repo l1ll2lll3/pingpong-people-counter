@@ -176,7 +176,8 @@ uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `output_json` | `count.json` | 숫자를 쓰는 파일 |
 | `log_file` | `logs/person_counter.log` | 기록 파일. 빈 값이면 파일 기록 안 함 |
 | `pc_name` | 빈 값 (컴퓨터 이름) | 관계자 화면에 보이는 이 PC 이름. 환경변수 `PC_NAME`으로도 줄 수 있음 |
-| `dark_saturation` | `5` | 화면 채도 평균이 이보다 낮으면 흑백(적외선) = 불 꺼짐으로 보고 세지 않음 (밤 실측 0) |
+| `dark_saturation` | `5` | 화면 채도 평균이 이보다 낮으면 흑백(적외선) 화면으로 본다 (밤 실측 0). 흑백이면서 사람도 없을 때만 "불 꺼짐"으로 쉰다 |
+| `dark_check_every` | `120` | "불 꺼짐"으로 쉬는 동안에도 이 초마다 사람이 있는지 본다. 3장 연달아 잡히면 흑백이어도 다시 센다 |
 
 `config.json`에 모르는 항목이 있으면 오타를 막기 위해 시작하지 않습니다.
 비밀번호와 토큰은 환경변수로 줄 수도 있습니다: `PC_RTSP_URL`, `PC_RTSP_USER`, `PC_RTSP_PASSWORD`, `PC_API_URL`, `PC_API_TOKEN`.

@@ -43,7 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - 낮: A1·A2·A6 (불 꺼짐 채도 기준값 확정)
   - 현장: B7 카메라 전원 뽑기, C7 재부팅·잠자기
   - C9 장시간 (보류)
-- 상태: `ok` / `dark`(불 꺼짐, 적외선 흑백 = 채도 0, YOLO 안 돌림) / `starting` / `disconnected`+`reason`(원인 코드) / `slow` / `stopped` / `error`.
+- 상태: `ok` / `dark`(불 꺼짐: 적외선 흑백(채도 0)이면서 사람도 없음. 쉬는 동안 `dark_check_every` 120초마다 YOLO로 보고 3장 연달아 잡히면 흑백이어도 다시 센다. 2026-12-10 사용자 결정: 불을 켰는데 카메라가 10:13까지 흑백이라 "불 꺼짐"으로 나왔음) / `starting` / `disconnected`+`reason`(원인 코드) / `slow` / `stopped` / `error`.
   - 시간을 정해 두고 쉬는 '야간 미측정'은 하지 않는다. 불이 꺼졌는지로 판단한다.
 - 숫자는 센 지 60초가 넘으면 숨긴다(`NUMBER_MAX_AGE`). 2분 넘게 소식이 없으면 '확인 불가'로 바꾼다.
 - 관계자 `/admin/`에 '점검' 칸이 있다(`/admin/status.json`). 카메라부터 서버까지의 연결 고리, 원인과 확인할 곳, 진단 정보, 상태 변화 기록(D1 `events`)을 보여 준다.
