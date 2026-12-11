@@ -127,6 +127,15 @@ powershell -ExecutionPolicy Bypass -File install_task.ps1
 
 자동 실행 중에 `show.bat`을 열어도 됩니다. 이때는 녹화기 연결이 하나 더 생기고, 휴대폰 페이지는 자동 실행 쪽이 계속 맡습니다.
 
+**절전 끄기 (꼭 할 것).** PC가 절전 모드에 들어가면 프로그램도 같이 멈춰서 그동안 '확인 불가'로 나옵니다(2026-12-11 시험용 Mac에서 아침 내내 멈춤). 화면은 꺼져도 되고, PC만 잠들지 않으면 됩니다. 같은 관리자 PowerShell에서 실행합니다.
+
+```powershell
+powercfg /change standby-timeout-ac 0     # 전원 연결 시 절전 안 함
+powercfg /change hibernate-timeout-ac 0   # 전원 연결 시 최대 절전 안 함
+```
+
+화면으로 하려면 *설정 → 시스템 → 전원*(Windows 10은 *전원 및 절전*)에서 PC를 절전 모드로 바꾸는 시간을 "안 함"으로 둡니다.
+
 ### 7. 휴대폰으로 보기
 
 1. 명령 프롬프트에서 `ipconfig`를 실행해 PC의 *IPv4 주소*(예: `192.168.0.20`)를 확인합니다.
@@ -155,6 +164,7 @@ cp config.example.json config.json      # 녹화기 주소, 아이디, 비밀번
 ```
 
 uv 없이 `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`로 설치해도 됩니다.
+Mac은 아무것도 안 하면 잠들어 프로그램도 멈춥니다. 오래 켜 둘 때는 `caffeinate -i .venv/bin/python person_counter.py --quiet`로 실행하거나, 이미 돌고 있으면 `caffeinate -i -w <프로그램 PID>`를 따로 띄웁니다(프로그램이 끝나면 같이 끝남).
 휴대폰 페이지는 `http://localhost:8080/`, 숫자만 보려면 `curl localhost:8080/count.json`입니다.
 
 ## 설정 항목 (`config.json`)
@@ -307,6 +317,7 @@ PC가 꺼져 있던 시간은 기록이 없으므로 평균에 0명으로 섞이
 | `config.json에 모르는 항목` | 항목 이름 오타 |
 | 휴대폰 페이지가 안 열림 | 같은 와이파이인지, PC IP가 맞는지, 자동 실행 등록(방화벽 규칙)을 했는지 |
 | 사람 수가 자주 틀림 | `show.bat`으로 녹색 상자를 보며 `conf`를 조정 |
+| 10~20분마다 `영상 끊김 (15초 동안 새 장면 없음)`과 `사람 세기가 …초 넘게 멈춰 있습니다`가 같이 나옴 | PC가 절전 모드에 들어갔다 잠깐씩 깨는 것. 절전 끄기(6단계) |
 | `hevc ... Error` 같은 메시지 | 연결 직후 잠깐 나오는 영상 해석 메시지로, 무시해도 됩니다 |
 
 ## 알려진 한계
