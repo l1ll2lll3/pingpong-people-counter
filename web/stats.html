@@ -56,12 +56,21 @@
     </div>
   </section>
 
+  <section class="card mt" id="wx-card">
+    <div class="sec-head"><div><h2>날씨와 인원</h2><div class="label">최근 30일 · 날짜별 평균 인원과 기온 (어제까지)</div></div></div>
+    <div class="chart mt" id="c-wx"></div>
+    <h3 class="wx-h">날씨에 따라 평소와 얼마나 달랐나요?</h3>
+    <div class="wx-cmp" id="wx-cmp"></div>
+    <p class="wx-note" id="wx-note"></p>
+  </section>
+
   <a class="card go" href="/"><b>지금 인원 보기</b><span>→</span></a>
 
   <footer>
     10분마다 기록한 현재 인원으로 계산한 값이에요. 탁구장에 다녀간 사람 수가 아니라, 그 시간대에 탁구장에 있던 평균·최대 인원이에요.
     불이 꺼져 있거나 탁구장 PC가 꺼져 있던 시간은 평균에 넣지 않아요. 시간은 한국 시간 기준이에요.
-    통계는 10분마다(요일 × 시간대는 1시간마다) 새로 계산되고, 이 화면은 저절로 바뀌지 않아요. 새로고침을 누르면 다시 받아요.
+    통계는 10분마다(요일 × 시간대는 1시간마다, 날씨와 인원은 하루 한 번) 새로 계산되고, 이 화면은 저절로 바뀌지 않아요. 새로고침을 누르면 다시 받아요.
+    날씨 자료: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0).
   </footer>
 </div>
 <div id="tip"></div>

@@ -4,7 +4,7 @@
  * 탁구장 PC(person_counter.py)가 15초마다 보내는 인원 숫자를 받아
  *   - latest : 지금 값 한 줄
  *   - slots  : 10분 단위 집계 (평균·최대·최소, 주/월/분기/반기/년 분석용)
- *   - summary: 회원 통계를 미리 계산해 둔 것 (오늘 10분 단위, 최근 30일 요일×시간대)
+ *   - summary: 회원 통계를 미리 계산해 둔 것 (오늘 10분 단위, 최근 30일 요일×시간대, 날씨와 인원)
  *   - events : 상태 변화 기록 (관계자 점검)
  * 에 저장하고, 숫자와 페이지를 내보낸다. 영상이나 화면은 받지 않는다.
  *
@@ -16,7 +16,7 @@
  *   GET  /now.txt     같은 문장, 글자만
  *   GET  /now.json    지금 상태 + 문장 + 평소(같은 요일·시간대) 평균 + 새로 받는 주기(poll, poll_for)
  *   GET  /count.json  {"count":4,"status":"ok","updated":…, "poll":30, "poll_for":600} (숫자 카드)
- *   GET  /public.json 회원 통계 (미리 계산해 둔 것, 휴대폰이 5분 저장): 오늘 10분 단위, 최근 30일 요일×시간대
+ *   GET  /public.json 회원 통계 (미리 계산해 둔 것, 휴대폰이 5분 저장): 오늘 10분 단위, 최근 30일 요일×시간대, 날씨와 인원
  *   GET  /admin/      관계자 대시보드 (web/admin.html). 비밀번호(Worker secret ADMIN_PASSWORD)
  *   GET  /admin/status.json 관계자 점검: 연결 고리별 상태, 원인과 확인할 곳, 진단 정보, 상태 변화 기록
  *   GET  /admin/stats.json  기간별 집계 (관계자만) ?unit=slot|hour|day|week|month|quarter|half|year|weekday_hour|hour_of_day|weekday
@@ -627,15 +627,92 @@ async function refreshSummary(env, now, heat) {
   await env.DB.batch(stmts);
 }
 
-/** 회원용: 오늘 10분 단위와 최근 30일 요일×시간대 (미리 계산해 둔 것) */
+// ---------- 날씨와 인원 (회원 통계) ----------
+// 하루 한 번(날씨 예약 실행 때 날짜가 바뀌었으면) 어제까지의 기록 전체로 계산해 summary 'weather'에 둔다.
+// 읽는 양: slots 전체 + 시간마다 weather 1줄 (1년이면 약 6만 줄, 하루 한 번). 회원은 계산 결과 1줄만 읽는다.
+const WX_MIN_MINUTES = 20;   // 한 시간에 숫자를 센 시간이 20분 이상인 시간만 비교에 쓴다
+const WX_MIN_HOURS = 5;      // 비교한 시간이 이보다 적으면 % 숫자를 보여 주지 않는다 (기록이 아직 적음)
+const WX_DAYS = 30;          // 날짜별 그래프: 어제까지 최근 30일
+/** 날씨 코드 → 맑음·흐림(clear) / 비(rain) / 눈(snow). 안개는 맑음·흐림에 넣는다 */
+const wxSky = (c) => (c == null ? null : (c >= 71 && c <= 77) || c === 85 || c === 86 ? "snow"
+  : (c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95 ? "rain" : "clear");
+const WX_SKY = [["clear", "맑음·흐림"], ["rain", "비"], ["snow", "눈"]];
+const WX_TEMP = [[-99, 0, "영하"], [0, 10, "0~10°C"], [10, 20, "10~20°C"], [20, 30, "20~30°C"], [30, 99, "30°C 이상"]];
+
+/**
+ * days  : 날짜별 평균 인원·그 시간들의 평균 기온·비/눈 여부 (최근 30일)
+ * groups: 날씨·기온대별로 "평소보다 몇 % 많았나". 평소 = 같은 요일·같은 시간대의 '다른 날' 평균.
+ *         요일·시간대마다 원래 붐비는 정도가 달라서, 그냥 평균을 비교하면 비가 언제 왔느냐에 따라 결과가 바뀐다.
+ *         자기 자신을 평소에 넣으면 비교가 0%로 끌려가므로 뺀다. 같은 요일·시간대 기록이 다른 날에 없으면 비교에서 빠진다.
+ */
+async function weatherSummary(env, now) {
+  const cut = kstDay(kstDate(now));   // 오늘 0시: 다 지난 날만
+  const { results } = await env.DB.prepare(
+    `SELECT h.hour AS hour, h.s AS s, h.n AS n, w.temp AS temp, w.code AS code
+     FROM (SELECT start - start % 3600 AS hour, SUM(sum) AS s, SUM(n) AS n FROM slots WHERE start < ?1 AND n > 0 GROUP BY hour) h
+     LEFT JOIN weather w ON w.hour = h.hour ORDER BY h.hour`).bind(cut).all();
+  const rows = results.map((r) => {
+    const k = new Date((r.hour + 9 * 3600) * 1000);
+    return { ...r, avg: r.s / r.n, wh: k.getUTCDay() * 24 + k.getUTCHours(), day: kstDate(r.hour), sky: wxSky(r.code) };
+  });
+
+  // 날짜별 (숫자를 센 시간 전부)
+  const from = cut - WX_DAYS * 86400, byDay = new Map();
+  for (const r of rows) {
+    if (r.hour < from) continue;
+    const d = byDay.get(r.day) || { day: r.day, s: 0, n: 0, ts: 0, tn: 0, sky: null };
+    d.s += r.s; d.n += r.n;
+    if (r.temp != null) { d.ts += r.temp; d.tn += 1; }
+    if (r.sky === "snow" || (r.sky === "rain" && d.sky !== "snow")) d.sky = r.sky;
+    byDay.set(r.day, d);
+  }
+  const days = [...byDay.values()].map((d) => ({ day: d.day, avg: Math.round((d.s / d.n) * 10) / 10,
+    minutes: Math.round((d.n * 15) / 60), temp: d.tn ? Math.round((d.ts / d.tn) * 10) / 10 : null, sky: d.sky }));
+
+  // 날씨·기온대별 비교 (기록이 20분 이상인 시간만)
+  const hours = rows.filter((r) => (r.n * 15) / 60 >= WX_MIN_MINUTES);
+  const by = new Map();
+  for (const h of hours) { const o = by.get(h.wh) || { s: 0, c: 0 }; o.s += h.avg; o.c += 1; by.set(h.wh, o); }
+  const groups = [
+    ...WX_SKY.map(([key, name]) => ({ type: "sky", name, test: (h) => h.sky === key })),
+    ...WX_TEMP.map(([lo, hi, name]) => ({ type: "temp", name, test: (h) => h.temp != null && h.temp >= lo && h.temp < hi })),
+  ].map((g) => ({ ...g, act: 0, exp: 0, hours: 0 }));
+  for (const h of hours) {
+    const o = by.get(h.wh);
+    if ((h.temp == null && h.code == null) || o.c < 2) continue;   // 날씨 기록이 없거나, 비교할 다른 날이 없음
+    const usual = (o.s - h.avg) / (o.c - 1);
+    for (const g of groups) if (g.test(h)) { g.act += h.avg; g.exp += usual; g.hours += 1; }
+  }
+  return {
+    days, since: rows.length ? rows[0].day : null,
+    groups: groups.filter((g) => g.type === "sky" || g.hours > 0).map((g) => ({
+      type: g.type, name: g.name, hours: g.hours,
+      diff: g.hours >= WX_MIN_HOURS && g.exp > 0 ? Math.round((g.act / g.exp - 1) * 100) : null,
+    })),
+  };
+}
+async function refreshWeatherSummary(env, now) {
+  await env.DB.prepare("INSERT OR REPLACE INTO summary (key, data, at) VALUES ('weather', ?1, ?2)")
+    .bind(JSON.stringify(await weatherSummary(env, now)), kstDay(kstDate(now))).run();   // at: 오늘 0시 (어제까지의 기록)
+}
+/** 날씨 예약 실행(1시간마다) 때 부른다. 오늘 아직 계산하지 않았으면 계산한다 (보통 0시 7분, 탁구장 PC가 꺼져 있어도 됨) */
+async function dailyWeatherSummary(env) {
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare("SELECT at FROM summary WHERE key = 'weather'").first();
+  if (!row || row.at < kstDay(kstDate(now))) await refreshWeatherSummary(env, now);
+}
+
+/** 회원용: 오늘 10분 단위, 최근 30일 요일×시간대, 날씨와 인원 (미리 계산해 둔 것) */
 async function publicStats(env) {
   const now = Math.floor(Date.now() / 1000);
   const read = async () => Object.fromEntries((await env.DB.prepare("SELECT key, data, at FROM summary").all())
     .results.map((r) => [r.key, { ...JSON.parse(r.data), at: r.at }]));
   let s = await read();
   if (!s.today || !s.heat) { await refreshSummary(env, now, true); s = await read(); }   // 처음 한 번
+  if (!s.weather) { await refreshWeatherSummary(env, now); s = await read(); }
   const today = s.today.day === kstDate(now) ? s.today.rows : [];   // 날짜가 바뀐 뒤 아직 새로 계산하지 않았으면 오늘 기록 없음
-  return new Response(JSON.stringify({ timezone: "Asia/Seoul", day: kstDate(now), at: s.today.at, heat_at: s.heat.at, today, heat: s.heat.rows }), {
+  return new Response(JSON.stringify({ timezone: "Asia/Seoul", day: kstDate(now), at: s.today.at, heat_at: s.heat.at, today, heat: s.heat.rows,
+    weather: s.weather }), {
     headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
   });
 }
@@ -664,8 +741,9 @@ function adminPage() {
 }
 
 export default {
-  async scheduled(event, env, ctx) {   // 1시간마다 날씨 기록
+  async scheduled(event, env, ctx) {   // 1시간마다 날씨 기록, 날짜가 바뀌었으면 '날씨와 인원' 계산
     ctx.waitUntil(fetchWeather(env).catch((e) => console.error("weather", e)));
+    ctx.waitUntil(dailyWeatherSummary(env).catch((e) => console.error("weather summary", e)));
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);

@@ -265,6 +265,79 @@
     } else $("insights").hidden = true;
   }
 
+  // ---------- 날씨와 인원 (회원 통계, 서버가 하루 한 번 계산) ----------
+  // 같은 날짜 축에 기온(위)과 평균 인원(아래) 두 그래프. 단위가 달라 한 그래프에 축 두 개로 겹치지 않는다
+  const SKY = { rain: "비", snow: "눈" };
+  function renderWx(w) {
+    const el = $("c-wx");
+    if (!el) return;
+    const days = (w && w.days) || [];
+    if (!days.length) {
+      el.innerHTML = `<div class="empty">기록이 쌓이면 날짜별로 보여 드려요</div>`;
+    } else {
+      // 첫 기록 날부터 어제까지 빠짐없이 (기록 없는 날은 빈칸)
+      const map = new Map(days.map((d) => [d.day, d])), list = [];
+      for (let t = Date.parse(days[0].day + "T12:00:00+09:00") / 1000, end = Date.parse(kstDate(1) + "T12:00:00+09:00") / 1000; t <= end; t += DAY) {
+        const k = kst(t).toISOString().slice(0, 10); list.push(map.get(k) || { day: k });
+      }
+      const W = Math.max(300, el.clientWidth), m = { l: 30, r: 8 }, pw = W - m.l - m.r;
+      const top = { t: 30, h: 64 }, sky = top.t + top.h + 18, bot = { t: top.t + top.h + 48, h: 120 }, H = bot.t + bot.h + 22;
+      const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "날짜별 평균 기온과 평균 인원" });
+      const label = (y, s) => { const t = S("text", { x: 0, y, class: "ttl" }); t.textContent = s; svg.append(t); };
+      label(12, "기온 (°C)"); label(bot.t - 10, "평균 인원 (명)");
+      // 기온: 위
+      const temps = list.map((d) => d.temp).filter((v) => v != null);
+      if (!temps.length) temps.push(0, 10);   // 기온 기록이 하루도 없으면 빈 눈금만 (최솟값·최댓값이 무한대가 되지 않게)
+      const tlo = Math.min(...temps), thi = Math.max(...temps), tstep = [1, 2, 5, 10].find((s) => (thi - tlo) / s <= 3) || 20;
+      const t0 = Math.floor(tlo / tstep) * tstep, t1 = Math.max(t0 + tstep, Math.ceil(thi / tstep) * tstep);
+      const ty = (v) => top.t + top.h - ((v - t0) / (t1 - t0)) * top.h;
+      for (let v = t0; v <= t1; v += tstep) {
+        svg.append(S("line", { x1: m.l, x2: W - m.r, y1: ty(v), y2: ty(v), stroke: v === 0 ? "var(--axis)" : "var(--grid)" }));
+        const t = S("text", { x: m.l - 6, y: ty(v) + 4, "text-anchor": "end" }); t.textContent = v; svg.append(t);
+      }
+      // 인원: 아래
+      const raw = Math.max(1, ...list.map((d) => d.avg || 0)), step = [1, 2, 5, 10, 20].find((s) => raw / s <= 3) || 50;
+      const ymax = Math.ceil(raw / step) * step, y = (v) => bot.t + bot.h - (v / ymax) * bot.h;
+      for (let v = 0; v <= ymax; v += step) {
+        svg.append(S("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)" }));
+        const t = S("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v; svg.append(t);
+      }
+      const band = pw / list.length, bw = Math.max(2, Math.min(22, band * 0.6)), every = Math.ceil(list.length / Math.max(1, Math.floor(pw / 46)));
+      const cx = (i) => m.l + band * i + band / 2;
+      // 기온 선 (기록 없는 날에서 끊김)
+      let dpath = "", pen = false;
+      list.forEach((d, i) => { if (d.temp == null) { pen = false; return; } dpath += `${pen ? "L" : "M"}${cx(i).toFixed(1)},${ty(d.temp).toFixed(1)}`; pen = true; });
+      svg.append(S("path", { d: dpath, fill: "none", stroke: "var(--ink)", "stroke-width": 2, "stroke-linejoin": "round" }));
+      list.forEach((d, i) => {
+        if (d.temp != null) svg.append(S("circle", { cx: cx(i), cy: ty(d.temp), r: 3.5, fill: "var(--ink)", stroke: "var(--card)", "stroke-width": 1.5 }));
+        if (d.sky) { const t = S("text", { x: cx(i), y: sky + 4, "text-anchor": "middle", class: "sky" }); t.textContent = SKY[d.sky]; svg.append(t); }
+        if (d.avg != null) {
+          const x0 = cx(i) - bw / 2, tp = y(d.avg), rr = Math.min(4, bw / 2, bot.t + bot.h - tp);
+          svg.append(S("path", { d: `M${x0},${bot.t + bot.h}V${tp + rr}Q${x0},${tp} ${x0 + rr},${tp}H${x0 + bw - rr}Q${x0 + bw},${tp} ${x0 + bw},${tp + rr}V${bot.t + bot.h}Z`, fill: "var(--blue)" }));
+        }
+        if ((list.length - 1 - i) % every === 0) { const t = S("text", { x: cx(i), y: H - 6, "text-anchor": "middle" }); t.textContent = keyShort.day(d.day); svg.append(t); }
+        const hr = S("rect", { x: m.l + band * i, y: top.t, width: band, height: bot.t + bot.h - top.t, fill: "transparent" });
+        hit(hr, `<span class="m">${keyLong.day(d.day)}</span><br>` + (d.avg != null || d.temp != null
+          ? `<b>평균 ${d.avg != null ? f1(d.avg) + "명" : "-"}</b> · 기온 ${d.temp != null ? f1(d.temp) + "°C" : "-"}${d.sky ? " · " + SKY[d.sky] : ""}`
+            + (d.minutes ? `<br><span class="m">기록 ${mins(d.minutes)}</span>` : "")
+          : "기록 없음"));
+        svg.append(hr);
+      });
+      el.replaceChildren(svg);
+    }
+    // 날씨·기온대별: 평소(같은 요일·같은 시간대의 다른 날)보다 몇 % 많았나
+    const groups = (w && w.groups) || [];
+    const row = (g) => `<div class="wx-row"><span class="n">${esc(g.name)}</span><span class="v">${
+      g.diff == null ? `<span class="muted">${g.hours ? "기록이 아직 적어요" : "비교할 기록이 아직 없어요"}</span>`
+      : Math.abs(g.diff) < 5 ? "평소와 <b>비슷해요</b>" : `평소보다 <b>${Math.abs(g.diff)}% ${g.diff > 0 ? "많아요" : "적어요"}</b>`
+    }</span><span class="h">${g.hours ? `${g.hours}시간` : ""}</span></div>`;
+    const part = (type, title) => { const gs = groups.filter((g) => g.type === type); return gs.length ? `<div class="wx-grp"><div class="k">${title}</div>${gs.map(row).join("")}</div>` : ""; };
+    $("wx-cmp").innerHTML = groups.length ? part("sky", "날씨") + part("temp", "기온") : "";
+    $("wx-note").textContent = "평소는 같은 요일·같은 시간대의 다른 날 평균이에요. 그 시간대 기록이 다른 날에도 있어야 비교에 들어가고, "
+      + "비교한 시간이 5시간이 안 되면 숫자를 보여 주지 않아요. 날씨는 매시 7분에 받은 홍제동 날씨라 잠깐 온 비는 빠질 수 있어요. 비에는 이슬비·소나기도 들어가요."
+      + (w && w.since ? ` ${+w.since.slice(5, 7)}월 ${+w.since.slice(8)}일부터의 기록으로 계산했어요.` : "");
+  }
+
   // ---------- 불러오기 ----------
   // 받아 오지 못하면 전에 받은 숫자를 남겨 두지 않고 "확인 불가"로 바꾼다
   async function loadNow() {
@@ -311,10 +384,10 @@
     try {
       const p = await get("/public.json", fresh ? "no-store" : "default");
       const slots = ok(p.today), heat = ok(p.heat);
-      cache.slots = slots; cache.heat = heat;
-      renderFlow(slots); renderHeat(heat);
+      cache.slots = slots; cache.heat = heat; cache.wx = p.weather;
+      renderFlow(slots); renderHeat(heat); renderWx(p.weather);
       if ($("basis")) $("basis").textContent = p.at ? `${dayTime(p.at)} 기준` : "";
-    } catch { $("c-flow").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
+    } catch { $("c-flow").innerHTML = `<div class="empty">불러올 수 없어요</div>`; if ($("c-wx")) $("c-wx").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
   }
 
   // ---------- 지금 인원 자동 새로고침 ----------
@@ -367,7 +440,8 @@
   }
   if ($("refresh")) $("refresh").addEventListener("click", () => loadStats(true));
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => {
-    if (cache.slots) renderFlow(cache.slots); if (cache.trend) renderTrend(cache.trend); if (cache.heat) renderHeat(cache.heat); }, 150); });
+    if (cache.slots) renderFlow(cache.slots); if (cache.trend) renderTrend(cache.trend); if (cache.heat) renderHeat(cache.heat);
+    if (cache.wx) renderWx(cache.wx); }, 150); });
 
   // 카카오톡 안 브라우저: 홈 화면에 추가가 안 되므로 바깥 브라우저로 여는 안내 (회원 화면만)
   if (!ADMIN && /KAKAOTALK/i.test(navigator.userAgent) && !sessionStorage.getItem("kakao-hide")) {
