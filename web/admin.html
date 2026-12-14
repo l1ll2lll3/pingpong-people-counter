@@ -26,10 +26,9 @@
 <div class="wrap">
   <header>
     <div>
-      <h1 id="place">홍제미탁구장</h1>
-      <div class="date" id="date">현재 인원</div>
+      <h1>홍제미탁구장</h1>
+      <div class="date">관계자 · 점검과 기간별 추이</div>
     </div>
-    <div class="pill bad" id="pill"><i></i><span id="pill-text">불러오는 중</span></div>
   </header>
 
   <section class="card" id="check-card">
@@ -40,33 +39,6 @@
     <div class="diag" id="diag"></div>
     <ul class="events" id="events"></ul>
   </section>
-
-  <div class="grid-top">
-    <section class="card">
-      <div class="label">지금 탁구장에 있는 사람</div>
-      <div class="now-row">
-        <div class="big na" id="big">-</div>
-        <div class="badge-box">
-          <div class="badge" id="badge"><i></i><span>-</span></div>
-          <div class="badge-sub" id="badge-sub">&nbsp;</div>
-        </div>
-      </div>
-      <div class="level" id="level">
-        <div class="marker" id="marker" hidden></div>
-        <div class="bars"><span id="lv0"></span><span id="lv1"></span><span id="lv2"></span></div>
-        <div class="names"><span id="ln0">한산 0~4명</span><span id="ln1">보통 5~9명</span><span id="ln2">붐빔 10명~</span></div>
-      </div>
-      <p class="compare" id="compare">&nbsp;</p>
-      <div class="flow-head"><span><b>오늘 흐름</b> &nbsp;시간별 <span class="lg-max">최대</span>·<span class="lg-min">최소</span></span><span class="basis"><span id="basis">10분 단위 기록</span><button class="btn" id="refresh">통계 새로고침</button></span></div>
-      <div class="chart" id="c-flow"></div>
-    </section>
-
-    <div class="side">
-      <section class="card stat"><div class="label">오늘 평균</div><div class="value" id="today-avg">-</div><div class="note" id="today-avg-note">&nbsp;</div></section>
-      <section class="card stat"><div class="label">오늘 최대</div><div class="value" id="today-max">-</div><div class="note" id="today-max-note">&nbsp;</div></section>
-      <section class="card stat"><div class="label">최근 7일 평균</div><div class="value" id="week-avg">-</div><div class="note" id="week-note">&nbsp;</div></section>
-    </div>
-  </div>
 
   <section class="card mt" id="trend-card">
     <div class="sec-head">
@@ -85,21 +57,11 @@
     <div id="trend-table" hidden></div>
   </section>
 
-  <section class="card mt">
-    <div class="sec-head"><div><h2>언제 붐비나요?</h2><div class="label">최근 30일 · 요일 × 시간대별 평균 인원</div></div></div>
-    <div class="heat-wrap"><div class="chart" id="c-heat"></div></div>
-    <div class="ramp-legend" id="ramp-legend" hidden><span id="ramp-lo"></span><span class="bar"></span><span id="ramp-hi"></span></div>
-    <div class="insights" id="insights" hidden>
-      <div class="insight"><div class="k">가장 한산한 시간대</div><div class="v" id="ins-lo">-</div><div class="s" id="ins-lo-s"></div></div>
-      <div class="insight"><div class="k">가장 붐비는 시간대</div><div class="v" id="ins-hi">-</div><div class="s" id="ins-hi-s"></div></div>
-    </div>
-  </section>
-
   <footer>
-    10분마다 기록한 현재 인원으로 계산한 값이에요. 탁구장에 다녀간 사람 수가 아니라, 그 시간대에 탁구장에 있던 평균·최대 인원이에요.
-    탁구장 PC가 꺼져 있던 시간은 평균에 넣지 않아요. 시간은 한국 시간 기준이에요.
-    카메라 영상으로 자동으로 센 숫자라 실제와 1~2명 다를 수 있어요.
-    지금 인원과 점검 칸은 보고 있는 동안 30초마다 새로 받고 10분 뒤 멈춰요. 통계는 열 때(또는 통계 새로고침을 누를 때) 한 번만 받아요.
+    기간별 추이는 10분마다 기록한 현재 인원으로 계산한 값이에요. 탁구장에 다녀간 사람 수가 아니라, 그 기간에 탁구장에 있던 평균·최대 인원이에요.
+    불이 꺼져 있거나 탁구장 PC가 꺼져 있던 시간은 평균에 넣지 않아요. 시간은 한국 시간 기준이에요.
+    점검 칸은 보고 있는 동안 30초마다 새로 받고 10분 뒤 멈춰요. 기간별 추이는 열 때(또는 단위 단추를 누를 때) 받아요.
+    오늘 흐름·언제 붐비나요는 회원 통계에 있어요.
     · <a href="/">회원 첫 화면</a> · <a href="/stats">회원 통계</a> · <a href="/now">문장</a> · <a href="/card">숫자 카드</a>
   </footer>
 </div>

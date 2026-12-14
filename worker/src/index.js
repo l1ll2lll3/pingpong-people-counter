@@ -472,7 +472,7 @@ async function adminStatus(env) {
   return json({
     now, level, cause, action, chain: LINKS.map((n) => chain[n]),
     pc: row?.pc, v: row?.v, updated: row?.updated, measured: row?.measured, status: row?.status, reason: row?.reason,
-    diag, events,
+    diag, events, ...poll(env),   // 점검 칸도 지금 인원처럼 보고 있는 동안만 poll초마다, poll_for초 뒤 멈춘다
   });
 }
 

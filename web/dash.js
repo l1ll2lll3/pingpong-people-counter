@@ -6,7 +6,7 @@
     { name: "붐빔", range: "10명~", max: Infinity, desc: "많이 붐벼요", color: "var(--busy)", pale: "var(--busy-pale)" },
   ];
   const WD = ["일", "월", "화", "수", "목", "금", "토"], WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
-  // 페이지: now(회원 첫 화면 /) · stats(회원 통계 /stats) · admin(관계자 /admin/)
+  // 페이지: now(회원 첫 화면 /) · stats(회원 통계 /stats) · admin(관계자 /admin/: 점검과 기간별 추이만)
   const PAGE = document.documentElement.dataset.page, ADMIN = PAGE === "admin";
   const DARK = document.documentElement.classList.contains("dark");
   // 요일×시간대 색: 한 가지 파랑의 단계 (적을수록 배경에 가깝게)
@@ -174,28 +174,6 @@
     el.replaceChildren(svg);
   }
 
-  // ---------- 오른쪽 숫자 카드 ----------
-  function renderSide(slots, days) {
-    const today = combine(slots.map((r) => ({ avg: r.avg, max: r.max, minutes: r.minutes })));
-    if (today) {
-      $("today-avg").innerHTML = `${f1(today.avg)}<small>명</small>`;
-      $("today-avg-note").textContent = `${hm(+slots[0].key)}부터 지금까지`;
-      const peak = slots.reduce((a, b) => (b.max > a.max ? b : a));
-      $("today-max").innerHTML = `${peak.max}<small>명</small>`;
-      $("today-max-note").textContent = `${hm(+peak.key)} 무렵`;
-    } else {
-      $("today-avg").textContent = "-"; $("today-avg-note").textContent = "오늘 기록 없음";
-      $("today-max").textContent = "-"; $("today-max-note").textContent = "오늘 기록 없음";
-    }
-    const cut = kstDate(6), prevCut = kstDate(13);
-    const w1 = combine(days.filter((r) => r.key >= cut)), w0 = combine(days.filter((r) => r.key >= prevCut && r.key < cut));
-    $("week-avg").innerHTML = w1 ? `${f1(w1.avg)}<small>명</small>` : "-";
-    if (w1 && w0 && w0.avg > 0) {
-      const p = Math.round((w1.avg / w0.avg - 1) * 100);
-      $("week-note").textContent = p === 0 ? "지난 7일과 비슷해요" : `${p > 0 ? "▲" : "▼"} 지난 7일보다 ${Math.abs(p)}% ${p > 0 ? "많아요" : "적어요"}`;
-    } else $("week-note").textContent = w1 ? `기록 ${mins(w1.minutes)}` : "기록 없음";
-  }
-
   // ---------- 기간별 평균 (막대 + 최대 표시) ----------
   const keyShort = {
     hour: (k) => `${+k.slice(11, 13)}시`, day: (k) => `${+k.slice(5, 7)}/${+k.slice(8)}`, week: (k) => `${+k.slice(5, 7)}/${+k.slice(8)}`,
@@ -317,8 +295,8 @@
       : '<li><span></span>최근 30일 기록 없음</li>';
   }
   async function loadCheck() {
-    try { renderCheck(await get("/admin/status.json")); }
-    catch { renderCheck({ chain: [{ name: "서버", st: "bad", note: "응답 없음" }], cause: unreachable().line, action: "", events: [] }); }
+    try { const d = await get("/admin/status.json"); renderCheck(d); return d; }
+    catch { renderCheck({ chain: [{ name: "서버", st: "bad", note: "응답 없음" }], cause: unreachable().line, action: "", events: [] }); return null; }
   }
   async function loadTrend() {
     const U = UNIT[unit];
@@ -336,7 +314,6 @@
       cache.slots = slots; cache.heat = heat;
       renderFlow(slots); renderHeat(heat);
       if ($("basis")) $("basis").textContent = p.at ? `${dayTime(p.at)} 기준` : "";
-      if (ADMIN) renderSide(slots, await stats("day", kstDate(13), kstDate(0)));
     } catch { $("c-flow").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
   }
 
@@ -346,7 +323,7 @@
   const live = { timer: 0, until: 0, last: 0, span: 600000 };
   async function liveTick() {
     clearTimeout(live.timer);
-    const [d] = await Promise.all([loadNow(), ADMIN ? loadCheck() : null]);
+    const d = ADMIN ? await loadCheck() : await loadNow();   // 관계자 화면은 점검 칸만 (지금 인원은 점검 문장에 있음)
     live.last = Date.now();
     const every = ((d && d.poll) || 30) * 1000, span = ((d && d.poll_for != null) ? d.poll_for : 600) * 1000;
     live.span = span;
@@ -359,18 +336,22 @@
   function stopLive() {
     clearTimeout(live.timer); live.until = -1;
     const msg = `${Math.max(1, Math.round(live.span / 60000))}분이 지나 자동 새로고침을 멈췄어요.`;
-    renderNow({ ok: false, state: "새로고침 멈춤", line: msg, details: [] });
-    $("compare").insertAdjacentHTML("beforeend", `<button class="btn again" id="again">지금 인원 다시 보기</button>`);
-    $("again").addEventListener("click", startLive);
     if (ADMIN) {
       ["chain", "diag", "events"].forEach((id) => ($(id).innerHTML = ""));
-      $("cause").textContent = msg; $("action").textContent = "아래 '지금 인원 다시 보기'를 누르면 다시 받습니다.";
+      $("cause").textContent = msg; $("action").innerHTML = `<button class="btn again" id="again">점검 다시 보기</button>`;
+    } else {
+      renderNow({ ok: false, state: "새로고침 멈춤", line: msg, details: [] });
+      $("compare").insertAdjacentHTML("beforeend", `<button class="btn again" id="again">지금 인원 다시 보기</button>`);
     }
+    $("again").addEventListener("click", startLive);
   }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { clearTimeout(live.timer); return; }   // 안 보는 동안은 받지 않는다
     // 다시 보면 바로 새로 받는다. 1분 넘게 지났으면 그동안의 옛 숫자를 먼저 지운다
-    if (Date.now() - live.last > 60000) renderNow({ ok: false, state: "불러오는 중", line: "", details: [] });
+    if (Date.now() - live.last > 60000) {
+      if (ADMIN) { ["chain", "diag", "events"].forEach((id) => ($(id).innerHTML = "")); $("cause").textContent = "불러오는 중"; $("action").textContent = ""; }
+      else renderNow({ ok: false, state: "불러오는 중", line: "", details: [] });
+    }
     startLive();
   });
 
@@ -384,7 +365,7 @@
       $("table-btn").textContent = showTable ? "그래프만 보기" : "표로 보기"; $("table-btn").setAttribute("aria-expanded", showTable);
     });
   }
-  if ($("refresh")) $("refresh").addEventListener("click", () => { loadStats(true); if (ADMIN) loadTrend(); });
+  if ($("refresh")) $("refresh").addEventListener("click", () => loadStats(true));
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => {
     if (cache.slots) renderFlow(cache.slots); if (cache.trend) renderTrend(cache.trend); if (cache.heat) renderHeat(cache.heat); }, 150); });
 
@@ -404,7 +385,8 @@
     document.querySelector(".wrap").prepend(box);
   }
 
-  if (PAGE !== "stats") startLive();                 // 지금 인원 (관계자는 점검 칸도)
-  if (PAGE !== "now") { loadStats(); if (ADMIN) loadTrend(); }   // 통계는 열 때 한 번만
+  if (PAGE !== "stats") startLive();                 // 지금 인원 (관계자는 점검 칸)
+  if (PAGE === "stats") loadStats();                 // 통계는 열 때 한 번만
+  if (ADMIN) loadTrend();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 })();

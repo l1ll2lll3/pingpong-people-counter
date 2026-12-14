@@ -1,4 +1,4 @@
-/* 회원 첫 화면(index.html)·통계(stats.html)·관계자(admin.html) 공통 */
+/* 회원 첫 화면(index.html)·통계(stats.html)·관계자(admin.html: 점검과 기간별 추이) 공통 */
   :root {
     --page: #f7f7f7; --card: #ffffff; --line: #e6e6e6;
     --ink: #191919; --sub: #666666; --faint: #999999;
@@ -30,9 +30,6 @@
   .pill.bad i { background: var(--stale); }
 
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
-  .grid-top { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
-  .side { display: grid; gap: 14px; }
-  @media (max-width: 720px) { .grid-top { grid-template-columns: minmax(0, 1fr); } }
   .label { font-size: 14px; color: var(--sub); }
 
   /* 지금 인원 */
@@ -58,14 +55,6 @@
   .weather { font-size: 14px; margin: 10px 0 0; color: var(--sub); }
   .weather .muted { font-size: 12px; }
   .weather a { color: inherit; }
-  .flow-head { display: flex; justify-content: space-between; margin: 22px 0 6px; font-size: 13px; }
-  .flow-head b { font-size: 14px; }
-  .flow-head span { color: var(--sub); }
-
-  /* 오른쪽 숫자 카드 */
-  .stat .value { font-size: 34px; font-weight: 800; margin-top: 10px; letter-spacing: -0.5px; }
-  .stat .value small { font-size: 15px; font-weight: 700; color: var(--sub); margin-left: 4px; }
-  .stat .note { font-size: 13px; color: var(--sub); margin-top: 6px; }
 
   /* 기간별 */
   .sec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -144,8 +133,8 @@
   .basis { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
 
 /* 오늘 흐름: 최대(진한 파랑)·최소(파랑) 글자 범례 */
-.lg-max, .flow-head .lg-max { color: var(--blue-dark); font-weight: 700; }
-.lg-min, .flow-head .lg-min { color: var(--blue); font-weight: 700; }
+.lg-max { color: var(--blue-dark); font-weight: 700; }
+.lg-min { color: var(--blue); font-weight: 700; }
 
 /* 카카오톡 안 브라우저 안내 (회원 화면) */
 .inapp { position: relative; margin-bottom: 14px; background: var(--blue-wash); border-color: transparent; padding: 16px 44px 16px 18px; word-break: keep-all; }
