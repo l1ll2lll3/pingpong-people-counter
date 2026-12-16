@@ -22,7 +22,7 @@ Cloudflare D1 데이터베이스 `pingpong-count`에 무엇이 들어 있고, �
 | `status` | `ok` / `dark` / `starting` / `disconnected` / `slow` / `stopped` / `error` |
 | `updated` | 서버가 마지막으로 받은 시각 (UTC 초) |
 | `since` | 지금 상태가 시작된 시각. 불 꺼짐은 잠깐 끊겼다 돌아와도 처음 꺼진 시각을 이어 씀 |
-| `last_ok_count`, `last_ok_at` | 마지막으로 센 인원과 시각 (화면에는 안 보여 줌, 기록용) |
+| `last_ok_count`, `last_ok_at` | 마지막으로 센 인원과 시각 (세지 못할 때 설명 한 줄에 "22:19에는 6명이었어요."로 씀, 그날 것만) |
 | `reason` | 카메라 문제·오류의 원인 코드 |
 | `measured` | PC가 그 상태를 정한 시각 |
 | `run`, `seq` | PC 실행 이름과 순번 (늦게 도착한 옛 값을 버림) |

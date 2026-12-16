@@ -42,6 +42,7 @@
   .badge { display: inline-flex; align-items: center; gap: 8px; background: var(--chip); border-radius: 999px;
     padding: 8px 16px; font-size: 18px; font-weight: 700; }
   .badge i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .pill[hidden], .badge[hidden] { display: none; }   /* inline-flex가 hidden을 덮어 '불러오는 중'과 '-'가 남아 있었음 (2026-12-16) */
   .badge-sub { font-size: 14px; color: var(--sub); margin-top: 8px; }
   .level { position: relative; margin-top: 22px; }
   .level .bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }

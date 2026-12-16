@@ -310,9 +310,33 @@ async function receive(request, env, ctx) {
 }
 
 async function current(env) {
-  const row = await env.DB.prepare(
-    "SELECT count, status, reason, updated, since, measured FROM latest WHERE id = 1").first();
-  return json({ ...(row || { count: null, status: "nodata", updated: 0 }), ...poll(env) });
+  const r = await env.DB.prepare(
+    "SELECT count, status, reason, updated, since, measured, last_ok_count, last_ok_at FROM latest WHERE id = 1").first();
+  const { last_ok_count, last_ok_at, ...row } = r || { count: null, status: "nodata", updated: 0 };
+  const last = r ? await lastSeen(env, r, Math.floor(Date.now() / 1000)) : null;
+  return json({ ...row, ...(last ? { last } : {}), ...poll(env) });
+}
+
+/**
+ * 지금 인원을 모를 때 작은 설명에 덧붙일 마지막 상태 (사용자 결정 2026-12-16): "22:19에는 6명이었어요." / "22:50에는 불이 꺼져 있었어요."
+ * 지금 숫자로 착각하지 않게 큰 글씨에는 쓰지 않고, 한국 시간으로 날짜가 바뀌면 보여 주지 않는다. → { at, text } 또는 null
+ */
+async function lastSeen(env, row, now) {
+  const stale = now - row.updated >= STALE_SEC;
+  if (row.status === "ok" && !stale && now - (row.measured || row.updated) < NUMBER_MAX_AGE) return null;   // 정상
+  if (row.status === "starting" && !stale) return null;
+  if (row.status === "dark" && !stale) return null;
+  const today = now - ((now + 9 * 3600) % 86400);   // 오늘 0시 (한국 시간)
+  let at = row.last_ok_at || 0, dark = false;
+  if (row.status === "dark") { at = row.updated; dark = true; }
+  else if (row.status !== "ok") {                   // 마지막으로 센 뒤에 불이 꺼졌으면 그쪽이 마지막 상태다
+    const e = await env.DB.prepare(
+      `SELECT MAX(at) AS at FROM events WHERE kind = 'state' AND at >= ?1
+         AND (json_extract(data, '$.from') = 'dark' OR json_extract(data, '$.to') = 'dark')`).bind(Math.max(at, today)).first();
+    if (e?.at) { at = e.at; dark = true; }
+  }
+  if (at < today || (!dark && row.last_ok_count == null)) return null;
+  return { at, text: `${kstTime(at)}에는 ${dark ? "불이 꺼져 있었어요" : `${row.last_ok_count}명이었어요`}.` };
 }
 
 /** UTC 초 → 한국 시각 글자 (요청을 받은 때 기준). 오늘이면 "17:45", 어제면 "어제 17:45", 그 전이면 "12월 5일 17:45" */
@@ -337,11 +361,11 @@ const WD = ["일", "월", "화", "수", "목", "금", "토"];
 /**
  * 회원에게 보여 줄 지금 상태 (docs/TEST.md 4-1).
  * { ok, state(큰 글씨), line(설명 한 줄), age(ok일 때 몇 초 전에 센 숫자), details[] }
- * 측정하지 못할 때 지난 숫자는 보여 주지 않는다 (사용자 요청 2026-12-06).
+ * 측정하지 못할 때 큰 글씨에는 상태만 쓴다 (사용자 요청 2026-12-06). 마지막 상태는 설명 한 줄에 시각과 함께 덧붙인다 (lastSeen).
  */
 async function sentence(env, withUsual = false) {
   const place = env.PLACE_NAME || "탁구장";
-  const q = [env.DB.prepare("SELECT count, status, reason, updated, since, measured FROM latest WHERE id = 1")];
+  const q = [env.DB.prepare("SELECT count, status, reason, updated, since, measured, last_ok_count, last_ok_at FROM latest WHERE id = 1")];
   if (withUsual) q.push(env.DB.prepare("SELECT data FROM summary WHERE key = 'heat'"),
                       env.DB.prepare("SELECT temp, precip, code, at FROM weather ORDER BY hour DESC LIMIT 1"));
   const [r0, r1, r2] = await env.DB.batch(q);
@@ -352,7 +376,9 @@ async function sentence(env, withUsual = false) {
   if (w && now - w.at < WEATHER_MAX_AGE && w.temp != null)
     out.weather = { temp: w.temp, precip: w.precip, text: weatherText(w.code), at: w.at };
   if (!row) { out.line = `${place} 인원 기록이 아직 없어요.`; return out; }
-  Object.assign(out, row);
+  const { last_ok_count, last_ok_at, ...shown } = row;
+  Object.assign(out, shown);
+  const last = await lastSeen(env, row, now), tail = last ? ` ${last.text}` : "";
 
   const alive = now - row.updated < STALE_SEC;   // 탁구장 PC에서 2분 안에 소식이 왔는가
   const since = row.since || row.updated;
@@ -360,13 +386,15 @@ async function sentence(env, withUsual = false) {
 
   if (row.status === "stopped") {   // 프로그램이 종료를 알렸으면 그 뒤로 소식이 없는 게 정상
     out.state = "측정 안 함";
-    out.line = `지금은 ${place} 인원을 세지 않고 있어요${at}.`;
+    out.line = `지금은 ${place} 인원을 세지 않고 있어요${at}.${tail}`;
   } else if (row.status === "error") {
     out.state = "확인 불가";
-    out.line = `인원 세기 프로그램에 문제가 생겨 지금 인원을 알 수 없어요${at}.`;
+    out.line = `인원 세기 프로그램에 문제가 생겨 지금 인원을 알 수 없어요${at}.${tail}`;
   } else if (!alive || (row.status === "ok" && now - (row.measured || row.updated) >= NUMBER_MAX_AGE)) {
     out.state = "확인 불가"; out.status = "silent";
-    out.line = `탁구장 컴퓨터와 연결되지 않아 지금 인원을 알 수 없어요(마지막 소식 ${kstTime(row.updated)}).`;
+    // 마지막 소식이 곧 마지막 상태면 시각을 두 번 쓰지 않는다
+    const news = last && kstTime(last.at) === kstTime(row.updated) ? "" : `(마지막 소식 ${kstTime(row.updated)})`;
+    out.line = `탁구장 컴퓨터와 연결되지 않아 지금 인원을 알 수 없어요${news}.${tail}`;
   } else if (row.status === "ok") {
     const measured = row.measured || row.updated;
     out.ok = true; out.age = Math.max(0, now - measured); out.state = "정상";
@@ -387,10 +415,10 @@ async function sentence(env, withUsual = false) {
     out.line = `지금 ${place} 불이 꺼져 있어요${at}. 영업 시간이 아닌 것 같아요.`;
   } else if (row.status === "disconnected") {
     out.state = "확인 불가";
-    out.line = `카메라 영상을 받지 못해 지금 인원을 알 수 없어요${at}.`;
+    out.line = `카메라 영상을 받지 못해 지금 인원을 알 수 없어요${at}.${tail}`;
   } else if (row.status === "slow") {
     out.state = "확인 불가";
-    out.line = `인원 세기가 늦어지고 있어 지금 인원을 알 수 없어요${at}.`;
+    out.line = `인원 세기가 늦어지고 있어 지금 인원을 알 수 없어요${at}.${tail}`;
   } else {
     out.state = "확인 중";
     out.line = "인원 세기를 시작하는 중이에요. 1분 안에 표시돼요.";

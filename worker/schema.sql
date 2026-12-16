@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS latest (
   status  TEXT NOT NULL,    -- ok / dark / starting / disconnected / slow / stopped / error
   updated INTEGER NOT NULL, -- 서버가 마지막으로 받은 시각 (UTC 초)
   since   INTEGER,          -- 지금 상태가 시작된 시각
-  last_ok_count INTEGER,    -- 마지막으로 센 인원 (화면에는 보여 주지 않음, 기록용)
+  last_ok_count INTEGER,    -- 마지막으로 센 인원 (세지 못할 때 설명 한 줄에 시각과 함께 씀)
   last_ok_at    INTEGER,
   reason   TEXT,            -- 카메라 문제·오류의 원인 코드 (timeout, auth, frozen …)
   measured INTEGER,         -- 이 상태를 PC가 정한 시각 (= 받은 시각 - age)
