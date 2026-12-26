@@ -36,10 +36,14 @@
   <header>
     <div>
       <h1 id="place">홍제미탁구장</h1>
-      <div class="date" id="date">현재 인원</div>
     </div>
     <div class="pill bad" id="pill"><i></i><span id="pill-text">불러오는 중</span></div>
   </header>
+  <!-- 오늘 날짜·지금 시각(이 휴대폰 시계, 한국 시간)과 공휴일, 홍제동 날씨 (2026-12-26 사용자 결정) -->
+  <div class="today">
+    <div class="when"><div class="d" id="day">&nbsp;</div><div class="t"><span id="clock"></span><span class="hol" id="hol" hidden></span></div></div>
+    <div class="wx" id="weather" hidden></div>
+  </div>
 
   <section class="card">
     <div class="label">지금 탁구장에 있는 사람</div>
@@ -56,7 +60,6 @@
       <div class="names"><span id="ln0">한산 0~4명</span><span id="ln1">보통 5~9명</span><span id="ln2">붐빔 10명~</span></div>
     </div>
     <p class="compare" id="compare">&nbsp;</p>
-    <p class="weather" id="weather" hidden></p>
   </section>
 
   <a class="card go" href="/stats"><b>통계 보기</b><span>오늘 흐름 · 언제 붐비나요 · 날씨와 인원 →</span></a>

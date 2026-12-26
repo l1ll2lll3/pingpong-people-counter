@@ -53,9 +53,27 @@
     border-top: 8px solid var(--ink); transform: translateX(-6px); transition: left .3s; }
   .compare { font-size: 15px; margin: 18px 0 0; line-height: 1.5; word-break: keep-all; }
   .compare .muted { color: var(--sub); font-size: 13px; display: block; margin-top: 2px; }
-  .weather { font-size: 14px; margin: 10px 0 0; color: var(--sub); }
-  .weather .muted { font-size: 12px; }
-  .weather a { color: inherit; }
+  /* 오늘 날짜·시각·공휴일과 날씨 (첫 화면 맨 위, 2026-12-26) */
+  header + .today { margin-top: -4px; }
+  .today { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 10px; margin: 0 2px 16px; }   /* 좁으면 날씨가 다음 줄로 */
+  .today .d { font-size: 19px; font-weight: 700; letter-spacing: -0.3px; white-space: nowrap; }
+  .today .d.sat { color: #2f6fdc; } .today .d.red { color: #e5484d; }
+  html.dark .today .d.sat { color: #6aa5ff; } html.dark .today .d.red { color: #ff6b6b; }
+  .today .t { font-size: 15px; color: var(--sub); margin-top: 3px; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .hol { font-size: 12px; font-weight: 700; color: #e5484d; background: rgba(229, 72, 77, .12); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .wx { display: flex; align-items: center; gap: 8px; text-align: left; }
+  .wx[hidden], .hol[hidden] { display: none; }
+  .wx svg { width: 44px; height: 44px; flex: none; }
+  .wx .tp { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; line-height: 1; white-space: nowrap; }
+  .wx .tp span { font-size: 15px; font-weight: 600; color: var(--sub); margin-left: 6px; letter-spacing: 0; }
+  .wx .src { font-size: 11px; color: var(--faint); margin-top: 4px; white-space: nowrap; }
+  .wx a { color: inherit; }
+  /* 날씨에 따라 화면 위쪽 배경을 은은하게 (밝은/어두운 모드는 휴대폰 설정 그대로) */
+  html[data-wx] body { background: linear-gradient(180deg, var(--tint) 0, var(--tint) 120px, var(--page) 320px) no-repeat, var(--page); }
+  html[data-wx="sun"] { --tint: #fff1c9; } html[data-wx="moon"] { --tint: #ebeaf5; } html[data-wx="part"] { --tint: #eef1e6; }
+  html[data-wx="cloud"] { --tint: #e4e8ed; } html[data-wx="rain"] { --tint: #d9e0e8; } html[data-wx="snow"] { --tint: #e6eef7; }
+  html.dark[data-wx="sun"] { --tint: #2b2615; } html.dark[data-wx="moon"] { --tint: #1d1d2e; } html.dark[data-wx="part"] { --tint: #20242a; }
+  html.dark[data-wx="cloud"] { --tint: #1d232b; } html.dark[data-wx="rain"] { --tint: #16202c; } html.dark[data-wx="snow"] { --tint: #1b2533; }
 
   /* 기간별 */
   .sec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -123,6 +141,7 @@
   .events li { padding: 6px 0; border-bottom: 1px solid var(--grid); display: grid; grid-template-columns: 92px 1fr; gap: 8px; word-break: keep-all; }
   .events li span { color: var(--sub); font-variant-numeric: tabular-nums; }
   .events li.gap, .events li.conflict, .events li.sendfail { font-weight: 600; }
+  .events li.notice, .events li.holiday { font-weight: 600; } .events li.notice { color: #b3261e; } html.dark .events li.notice { color: #ff8a80; }
 
   /* 자동 새로고침 멈춤, 페이지 사이 이동, 통계 기준 시각 */
   .compare .again { display: block; margin-top: 12px; }

@@ -28,7 +28,7 @@
 | `person_counter.py` | 본 프로그램 (한 파일) |
 | `requirements.txt` | 필요한 Python 패키지 목록 |
 | `config.example.json` | 설정 예시. `config.json`으로 복사해서 고쳐 씀 |
-| `web/index.html` | 회원 첫 화면 `/` (지금 인원·혼잡도·평소 비교·날씨). 보고 있는 동안 30초마다, 10분 뒤 멈춤 |
+| `web/index.html` | 회원 첫 화면 `/` (날짜·시각·공휴일·날씨, 지금 인원·혼잡도·평소 비교). 보고 있는 동안 30초마다, 10분 뒤 멈춤 |
 | `web/stats.html` | 회원 통계 `/stats` (오늘 흐름, 요일×시간대, 날씨와 인원). 열 때 한 번만 받음 |
 | `web/admin.html` | 관계자 화면 `/admin/` (점검, 기간별 추이). 비밀번호를 거쳐 Worker가 내보냄 |
 | `web/dash.css`, `web/dash.js` | 위 세 화면이 같이 쓰는 모양과 동작 |
@@ -227,7 +227,7 @@ Mac은 아무것도 안 하면 잠들어 프로그램도 멈춥니다. 오래 �
 | `GET /now.txt` | 누구나 | 같은 문장, 글자만 |
 | `GET /card` | 누구나 | 숫자 카드 (정적 파일 `web/card.html`) |
 | `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…,"poll":30,"poll_for":600}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
-| `GET /now.json` | 누구나 | 지금 상태와 문장, 평소(같은 요일·시간대) 평균 `usual`, 홍제동 날씨 `weather`(2시간 넘은 것은 빠짐), 새로 받는 주기 `poll`·`poll_for` |
+| `GET /now.json` | 누구나 | 지금 상태와 문장, 평소(같은 요일·시간대) 평균 `usual`, 홍제동 날씨 `weather`(날씨 코드 포함, 2시간 넘은 것은 빠짐), 오늘이 공휴일이면 `holiday`({day, name}), 새로 받는 주기 `poll`·`poll_for` |
 | `GET /public.json` | 누구나 | 오늘 10분 단위, 최근 30일 요일×시간대, 날씨와 인원(`weather`). 서버가 미리 계산해 둔 것 (휴대폰 5분 저장) |
 | `GET /admin/stats.json` | 관계자 (비밀번호) | 기간별 평균·최대 인원 (아래 "통계") |
 | `GET /healthz` | 누구나 | 서버 상태 확인 |
@@ -281,6 +281,8 @@ npx wrangler deploy                           # 배포 → https://pingpong-coun
 상태가 바뀌면(연결, 끊김) 바로, 그 밖에는 `post_every`(15초)마다 보냅니다. 전송에 실패하면 로그에 `전송 실패`가 남고 다음 주기에 다시 보냅니다.
 
 ### 통계 (`/admin/stats.json`, 관계자만)
+
+공휴일 표시(첫 화면 "성탄절 · 공휴일")는 공공데이터포털 '한국천문연구원_특일 정보' 인증키를 씁니다. `cd worker && npx wrangler secret put HOLIDAY_KEY`로 일반 인증키(Decoding)를 넣고, 키 사용 기간이 끝나는 날을 `wrangler.toml`의 `HOLIDAY_KEY_UNTIL`에 적습니다(지금 2028-12-26). 끝나기 60일 전부터 관계자 점검 칸에 알림이 나옵니다. 키가 없거나 받지 못해도 회원 화면은 공휴일 표시만 빠집니다.
 
 관계자 비밀번호는 Worker secret으로 둡니다. 터미널에서 `cd worker && npx wrangler secret put ADMIN_PASSWORD`. 브라우저가 묻는 아이디는 아무거나, 비밀번호만 맞으면 됩니다.
 

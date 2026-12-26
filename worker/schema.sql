@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS events_at ON events (at);
 
 -- 회원 통계를 미리 계산해 둔 것 (탁구장 PC가 보낼 때 10분·1시간마다 갱신, 회원은 이것만 읽음)
 CREATE TABLE IF NOT EXISTS summary (
-  key  TEXT PRIMARY KEY,   -- today(오늘 10분 단위) / heat(최근 30일 요일×시간대)
+  key  TEXT PRIMARY KEY,   -- today(오늘 10분 단위) / heat(최근 30일 요일×시간대) / weather(날씨와 인원) / holidays(공휴일 목록)
   data TEXT NOT NULL,      -- JSON
   at   INTEGER NOT NULL    -- 어디까지의 기록으로 계산했나 (UTC 초, 10분 칸 경계)
 );

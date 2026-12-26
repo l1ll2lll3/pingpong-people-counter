@@ -62,8 +62,9 @@
   // ---------- 지금 인원 ----------
   function renderNow(d) {
     $("place").textContent = d.place || "홍제미탁구장";
-    const t = kst(nowSec());
-    $("date").textContent = `현재 인원 · ${t.getUTCFullYear()}년 ${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 ${WD[t.getUTCDay()]}요일`;
+    // 서버 답(place가 있음)이나 연결 실패일 때만 공휴일·날씨를 바꾼다. 새로고침 멈춤·불러오는 중일 때는 그대로 둔다
+    if (d.place != null || d.offline) { today.holiday = d.holiday || null; renderWeather(d); }
+    renderToday();
     const big = $("big"), badge = $("badge"), marker = $("marker");
     if (d.ok) {
       $("pill").hidden = false; badge.hidden = false;
@@ -86,18 +87,62 @@
       marker.hidden = true;
     }
     renderCompare(d);
-    renderWeather(d);
   }
 
-  /** 홍제동 날씨 한 줄 (서버가 1시간마다 받아 now.json에 함께 보냄, 2시간 넘은 것은 안 옴) */
-  function renderWeather(d) {
-    const el = $("weather"), w = d.weather;
+  // ---------- 오늘 날짜·시각·공휴일 (첫 화면 맨 위) ----------
+  // 날짜와 시각은 이 휴대폰 시계로 한국 시간을 쓴다 (서버에 연결되지 않아도 나옴). 토요일 파랑, 일요일·공휴일 빨강.
+  // 공휴일은 서버가 now.json에 오늘 것만 넣어 준다. 목록을 못 받았거나 서버에 닿지 않으면 표시만 빠진다.
+  const today = { holiday: null };
+  function renderToday() {
+    const el = $("day");
     if (!el) return;
-    if (!w) { el.hidden = true; return; }
-    const rain = w.precip > 0 ? ` (${w.precip}mm)` : "";
-    el.innerHTML = `홍제동 ${Math.round(w.temp)}°C${w.text ? ` · ${esc(w.text)}` : ""}${rain}`
-      + ` <span class="muted">${hm(w.at)} · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></span>`;
+    const t = kst(nowSec()), day = kstDate(), wd = t.getUTCDay();
+    const hol = today.holiday && today.holiday.day === day ? today.holiday.name : "";   // 자정이 지나면 어제 공휴일은 빼고
+    el.textContent = `${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 ${WD[wd]}요일`;
+    el.className = "d" + (hol || wd === 0 ? " red" : wd === 6 ? " sat" : "");
+    $("clock").textContent = hm(nowSec());
+    $("hol").textContent = hol ? `${hol} · 공휴일` : ""; $("hol").hidden = !hol;
+  }
+  if ($("day")) setInterval(renderToday, 15000);
+
+  // ---------- 날씨 (서버가 1시간마다 받아 now.json에 함께 보냄, 2시간 넘은 것은 안 옴) ----------
+  // 그림 종류: Open-Meteo 날씨 코드 → 맑음·구름 조금·흐림·비·눈 (밤 19시~6시에 맑으면 달). 화면 위쪽 배경도 같은 종류로 물들인다
+  function sky(code, hour) {
+    const night = hour >= 19 || hour < 7;
+    if (code == null) return null;
+    if (code <= 1) return night ? "moon" : "sun";
+    if (code === 2) return night ? "moonpart" : "part";
+    if (code === 3 || code === 45 || code === 48) return "cloud";
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+    if (code >= 51) return "rain";
+    return null;
+  }
+  const CLOUD = '<path d="M12 31h17a7 7 0 0 0 0-14 9 9 0 0 0-17.3 2.6A5.7 5.7 0 0 0 12 31z" fill="#a9b4c0"/>';
+  const SUN_RAYS = (cx, cy, r1, r2, w) => [0, 45, 90, 135, 180, 225, 270, 315].map((a) => {
+    const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+    return `<line x1="${cx + c * r1}" y1="${cy + s * r1}" x2="${cx + c * r2}" y2="${cy + s * r2}"/>`;
+  }).join("").replace(/^/, `<g stroke="#f5a524" stroke-width="${w}" stroke-linecap="round">`) + "</g>";
+  const MOON = (x, y, k) => `<path transform="translate(${x},${y}) scale(${k})" d="M25 5a11 11 0 1 0 10 15A9 9 0 0 1 25 5z" fill="#e9c46a"/>`;
+  const ICONS = {
+    sun: SUN_RAYS(20, 20, 12, 17, 3) + '<circle cx="20" cy="20" r="7.5" fill="#f5a524"/>',
+    moon: MOON(-3, 0, 1),
+    part: SUN_RAYS(14, 14, 9.5, 12.5, 2.6) + '<circle cx="14" cy="14" r="7" fill="#f5a524"/><g transform="translate(3,3)">' + CLOUD + "</g>",
+    moonpart: MOON(-4, -2, .8) + '<g transform="translate(3,3)">' + CLOUD + "</g>",
+    cloud: '<g transform="translate(0,-1)">' + CLOUD + "</g>",
+    rain: '<g transform="translate(0,-5)">' + CLOUD + '</g><g stroke="#4a9be8" stroke-width="2.6" stroke-linecap="round"><line x1="14" y1="31" x2="12" y2="36"/><line x1="21" y1="31" x2="19" y2="36"/><line x1="28" y1="31" x2="26" y2="36"/></g>',
+    snow: '<g transform="translate(0,-5)">' + CLOUD + '</g><g fill="#6fb1f0"><circle cx="13" cy="32" r="2.2"/><circle cx="21" cy="35" r="2.2"/><circle cx="29" cy="32" r="2.2"/></g>',
+  };
+  function renderWeather(d) {
+    const el = $("weather"), w = d.weather, root = document.documentElement;
+    if (!el) return;
+    if (!w || w.temp == null) { el.hidden = true; delete root.dataset.wx; return; }
+    const k = sky(w.code, kst(nowSec()).getUTCHours());
+    const rain = w.precip > 0 ? ` ${w.precip}mm` : "";
+    el.innerHTML = (k ? `<svg viewBox="0 0 40 40" aria-hidden="true">${ICONS[k]}</svg>` : "")
+      + `<div><div class="tp">${Math.round(w.temp)}°C<span>${esc(w.text || "")}${rain}</span></div>`
+      + `<div class="src">홍제동 · ${hm(w.at)} · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></div></div>`;
     el.hidden = false;
+    if (k) root.dataset.wx = k === "moonpart" ? "part" : k; else delete root.dataset.wx;
   }
 
   /** 평소(최근 30일 같은 요일·시간대, 서버가 now.json에 함께 보냄)와 비교하는 문장 */
@@ -345,7 +390,7 @@
     catch { renderNow(unreachable()); return null; }
   }
   /** 받아 오지 못했을 때: 휴대폰이 오프라인인지, 서버에 닿지 않는지 */
-  const unreachable = () => ({ ok: false, state: "확인 불가", details: [],
+  const unreachable = () => ({ ok: false, state: "확인 불가", details: [], offline: true,
     line: navigator.onLine === false ? "휴대폰이 인터넷에 연결되어 있지 않아요." : "인원 서버에 연결할 수 없어요. 잠시 뒤 다시 열어 주세요." });
 
   // ---------- 관계자 점검 ----------
@@ -364,8 +409,10 @@
     const g = Object.assign({ pc: d.pc, v: d.v }, d.diag || {});
     $("diag").innerHTML = DIAG.filter(([k]) => g[k] != null && g[k] !== "").map(([k, n, f]) => `<span>${n} <b>${esc(f(g[k]))}</b></span>`).join("")
       + (d.updated ? `<span>마지막 소식 <b>${dayTime(d.updated)}</b></span>` : "");
-    $("events").innerHTML = d.events.length ? d.events.map((e) => `<li class="${e.kind}"><span>${dayTime(e.at)}</span>${esc(e.text)}</li>`).join("")
-      : '<li><span></span>최근 30일 기록 없음</li>';
+    // 공휴일 인증키처럼 계속 알려야 할 것은 기록 맨 위에 (서버가 조건이 맞는 동안 notices로 보냄)
+    const notes = (d.notices || []).map((n) => `<li class="notice"><span>알림</span>${esc(n)}</li>`).join("");
+    $("events").innerHTML = notes + (d.events.length ? d.events.map((e) => `<li class="${e.kind}"><span>${dayTime(e.at)}</span>${esc(e.text)}</li>`).join("")
+      : '<li><span></span>최근 30일 기록 없음</li>');
   }
   async function loadCheck() {
     try { const d = await get("/admin/status.json"); renderCheck(d); return d; }
