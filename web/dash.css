@@ -68,6 +68,7 @@
   .wx svg { width: 44px; height: 44px; flex: none; }
   .wx .tp { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; line-height: 1; white-space: nowrap; }
   .wx .tp span { font-size: 15px; font-weight: 600; color: var(--on-tint); margin-left: 6px; letter-spacing: 0; }
+  .wx .yd { font-size: 13px; font-weight: 600; margin-top: 5px; white-space: nowrap; }
   .wx .src { font-size: 11px; color: var(--on-tint); margin-top: 4px; white-space: nowrap; }
   .wx a { color: inherit; }
   /* 날씨에 따라 화면 위쪽 배경을 은은하게 (밝은/어두운 모드는 휴대폰 설정 그대로) */

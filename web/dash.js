@@ -155,12 +155,15 @@
   function renderWeather() {
     const el = $("weather"), w = today.wx, root = document.documentElement;
     if (!w || w.temp == null || nowSec() + skew - w.at >= WX_MAX_AGE) { el.hidden = true; delete root.dataset.wx; today.drawn = ""; return; }
-    const k = sky(w.code, !sunUp(nowSec())), key = [k, w.at, w.temp, w.text, w.precip].join("|");
+    const k = sky(w.code, !sunUp(nowSec())), key = [k, w.at, w.temp, w.text, w.precip, w.diff].join("|");
     if (key === today.drawn) return;   // 바뀐 것이 없으면 다시 그리지 않는다
     today.drawn = key;
     const rain = w.precip > 0 ? ` ${w.precip}mm` : "";
+    // 어제 같은 시각과 비교 (2026-12-26 사용자 요청). 1도도 차이 나지 않으면 '비슷해요', 어제 기록이 없으면 줄을 뺀다
+    const yd = w.diff == null ? "" : Math.abs(w.diff) < 1 ? "어제와 비슷해요" : `어제보다 ${Math.round(Math.abs(w.diff))}° ${w.diff > 0 ? "높아요" : "낮아요"}`;
     el.innerHTML = (k ? `<svg viewBox="0 0 40 40" aria-hidden="true">${ICONS[k]}</svg>` : "")
       + `<div><div class="tp">${Math.round(w.temp)}°C<span>${esc(w.text || "")}${rain}</span></div>`
+      + (yd ? `<div class="yd">${yd}</div>` : "")
       + `<div class="src">홍제동 · ${hm(w.at)} · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></div></div>`;
     el.hidden = false;
     if (k) root.dataset.wx = k === "moonpart" ? "part" : k; else delete root.dataset.wx;

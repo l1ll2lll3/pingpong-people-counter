@@ -227,7 +227,7 @@ Mac은 아무것도 안 하면 잠들어 프로그램도 멈춥니다. 오래 �
 | `GET /now.txt` | 누구나 | 같은 문장, 글자만 |
 | `GET /card` | 누구나 | 숫자 카드 (정적 파일 `web/card.html`) |
 | `GET /count.json` | 누구나 | `{"count":4,"status":"ok","updated":…,"poll":30,"poll_for":600}`. 다른 사이트 스크립트에서도 읽을 수 있음 (CORS 허용) |
-| `GET /now.json` | 누구나 | 지금 상태와 문장, 평소(같은 요일·시간대) 평균 `usual`, 홍제동 날씨 `weather`(날씨 코드 포함, 2시간 넘은 것은 빠짐), 오늘이 공휴일이면 `holiday`({day, name}), 새로 받는 주기 `poll`·`poll_for` |
+| `GET /now.json` | 누구나 | 지금 상태와 문장, 평소(같은 요일·시간대) 평균 `usual`, 홍제동 날씨 `weather`(날씨 코드와 어제 같은 시각과의 기온 차이 `diff` 포함, 2시간 넘은 것은 빠짐), 오늘이 공휴일이면 `holiday`({day, name}), 새로 받는 주기 `poll`·`poll_for` |
 | `GET /public.json` | 누구나 | 오늘 10분 단위, 최근 30일 요일×시간대, 날씨와 인원(`weather`). 서버가 미리 계산해 둔 것 (휴대폰 5분 저장) |
 | `GET /admin/stats.json` | 관계자 (비밀번호) | 기간별 평균·최대 인원 (아래 "통계") |
 | `GET /healthz` | 누구나 | 서버 상태 확인 |

@@ -448,7 +448,8 @@ async function sentence(env, withUsual = false) {
   const place = env.PLACE_NAME || "탁구장";
   const q = [env.DB.prepare("SELECT count, status, reason, updated, since, measured, last_ok_count, last_ok_at FROM latest WHERE id = 1")];
   if (withUsual) q.push(env.DB.prepare("SELECT data FROM summary WHERE key = 'heat'"),
-                      env.DB.prepare("SELECT temp, precip, code, at FROM weather ORDER BY hour DESC LIMIT 1"),
+                      env.DB.prepare(`SELECT temp, precip, code, at, (SELECT y.temp FROM weather y WHERE y.hour = w.hour - 86400) AS yday
+                                      FROM weather w ORDER BY hour DESC LIMIT 1`),   // yday: 어제 같은 시각 기온
                       env.DB.prepare("SELECT data FROM summary WHERE key = 'holidays'"));
   const [r0, r1, r2, r3] = await env.DB.batch(q);
   const row = r0.results[0], heat = parse(r1?.results[0]?.data)?.rows || [];
@@ -456,7 +457,8 @@ async function sentence(env, withUsual = false) {
   const out = { ok: false, state: "기록 없음", line: "", last: "", age: 0, details: [], note: "", place, status: "nodata", reason: null };
   const w = r2?.results[0];
   if (w && now - w.at < WEATHER_MAX_AGE && w.temp != null)
-    out.weather = { temp: w.temp, precip: w.precip, code: w.code, text: weatherText(w.code), at: w.at };
+    out.weather = { temp: w.temp, precip: w.precip, code: w.code, text: weatherText(w.code), at: w.at,
+      diff: w.yday == null ? null : num(w.temp - w.yday) };   // 어제 같은 시각보다 몇 도 (기록이 없으면 null)
   const day = kstDate(now), name = parse(r3?.results[0]?.data)?.days?.[day];   // 오늘이 공휴일이면 이름 (목록이 없으면 빠질 뿐, 화면은 그대로)
   if (name) out.holiday = { day, name };
   if (!row) { out.line = `${place} 인원 기록이 아직 없어요.`; return out; }
