@@ -64,11 +64,13 @@ async function fetchWeather(env) {
 }
 
 // 공휴일 (2026-12-26 사용자 결정): 공공데이터포털 '한국천문연구원_특일 정보'(인증키는 Worker secret HOLIDAY_KEY).
-// 날씨 예약 실행(1시간마다) 때 오늘 아직 못 받았으면 올해·내년 목록을 받아 summary 'holidays'에 둔다 (보통 하루 2번 호출).
+// 날씨 예약 실행(1시간마다) 때 받은 지 7일이 됐으면 올해·내년 목록을 받아 summary 'holidays'에 둔다 (일주일에 2번 호출, 사용자 결정).
+// 임시공휴일처럼 나중에 정해지는 날이 있어 가끔 다시 받는다. 실패하면 받을 때까지 1시간마다 다시 한다.
 // 받지 못해도 지난 목록을 그대로 쓰고, 목록이 없으면 회원 화면에 공휴일 표시만 빠진다 (사용자 요청: 연결이 안 돼도 화면에 이상 없게).
 // 받기 실패·다시 성공·사용 기간 끝나기 두 달 전은 관계자 기록(events 'holiday')에 남긴다.
 const HOLIDAY_URL = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/getRestDeInfo";
 const HOLIDAY_NAMES = { "기독탄신일": "성탄절", "1월1일": "새해 첫날" };   // 흔히 부르는 이름으로
+const HOLIDAY_EVERY_DAYS = 7;   // 목록을 다시 받는 간격 (한국 날짜 기준)
 const HOLIDAY_WARN_DAYS = 60;   // 인증키 사용 기간(HOLIDAY_KEY_UNTIL)이 이만큼 남으면 관계자 화면에 알린다
 async function holidayYear(env, year) {
   const res = await fetch(`${HOLIDAY_URL}?serviceKey=${encodeURIComponent(env.HOLIDAY_KEY)}&solYear=${year}&numOfRows=100&_type=json`,
@@ -85,11 +87,13 @@ async function holidayYear(env, year) {
   return (Array.isArray(it) ? it : [it]).filter((i) => i.isHoliday === "Y")
     .map((i) => [String(i.locdate).replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3"), HOLIDAY_NAMES[i.dateName] || i.dateName]);
 }
+/** 저장해 둔 JSON. 없거나 깨졌으면 null (한 줄이 깨져도 화면 전체가 안 열리지 않게) */
+function parse(s) { try { return s ? JSON.parse(s) : null; } catch { return null; } }
 /** 저장해 둔 공휴일 { days: {"2026-12-25": "성탄절"}, ok_at, try_at, err, warned }. 없거나 깨졌으면 빈 값 */
 async function holidayData(env) {
   try {
     const r = await env.DB.prepare("SELECT data FROM summary WHERE key = 'holidays'").first();
-    return r ? JSON.parse(r.data) : {};
+    return parse(r?.data) || {};
   } catch { return {}; }
 }
 /** 인증키 사용 기간이 며칠 남았나 (HOLIDAY_KEY_UNTIL "2028-12-26", 한국 날짜 기준). 정하지 않았으면 null */
@@ -98,7 +102,7 @@ function holidayKeyLeft(env, now) {
   if (!/^\d{4}-\d\d-\d\d$/.test(u || "")) return null;
   return Math.round((Date.parse(u + "T00:00:00Z") - Date.parse(kstDate(now) + "T00:00:00Z")) / 86400e3);
 }
-async function dailyHolidays(env) {
+async function refreshHolidays(env) {
   if (!env.HOLIDAY_KEY) return;
   const now = Math.floor(Date.now() / 1000), today0 = kstDay(kstDate(now));
   const h = await holidayData(env), events = [];
@@ -106,7 +110,7 @@ async function dailyHolidays(env) {
   if (left != null && left <= HOLIDAY_WARN_DAYS && h.warned !== env.HOLIDAY_KEY_UNTIL) {   // 두 달 전에 한 번 기록
     events.push({ expire: env.HOLIDAY_KEY_UNTIL, left }); h.warned = env.HOLIDAY_KEY_UNTIL;
   }
-  if (!((h.ok_at || 0) >= today0)) {   // 오늘 아직 못 받았으면 (실패하면 다음 예약 실행 때 다시)
+  if (!((h.ok_at || 0) >= today0 - (HOLIDAY_EVERY_DAYS - 1) * 86400)) {   // 받은 날부터 7일째면 (실패하면 다음 예약 실행 때 다시)
     const year = Number(kstDate(now).slice(0, 4));
     try {
       const got = await Promise.all([year, year + 1].map((y) => holidayYear(env, y)));
@@ -444,18 +448,17 @@ async function sentence(env, withUsual = false) {
   const place = env.PLACE_NAME || "탁구장";
   const q = [env.DB.prepare("SELECT count, status, reason, updated, since, measured, last_ok_count, last_ok_at FROM latest WHERE id = 1")];
   if (withUsual) q.push(env.DB.prepare("SELECT data FROM summary WHERE key = 'heat'"),
-                      env.DB.prepare("SELECT temp, precip, code, at FROM weather ORDER BY hour DESC LIMIT 1"));
-  const [r0, r1, r2] = await env.DB.batch(q);
-  const row = r0.results[0], heat = r1?.results[0] ? JSON.parse(r1.results[0].data).rows : [];
+                      env.DB.prepare("SELECT temp, precip, code, at FROM weather ORDER BY hour DESC LIMIT 1"),
+                      env.DB.prepare("SELECT data FROM summary WHERE key = 'holidays'"));
+  const [r0, r1, r2, r3] = await env.DB.batch(q);
+  const row = r0.results[0], heat = parse(r1?.results[0]?.data)?.rows || [];
   const now = Math.floor(Date.now() / 1000);
   const out = { ok: false, state: "기록 없음", line: "", last: "", age: 0, details: [], note: "", place, status: "nodata", reason: null };
   const w = r2?.results[0];
   if (w && now - w.at < WEATHER_MAX_AGE && w.temp != null)
     out.weather = { temp: w.temp, precip: w.precip, code: w.code, text: weatherText(w.code), at: w.at };
-  if (withUsual) {   // 오늘이 공휴일이면 이름 (목록을 못 받았으면 빠질 뿐, 화면은 그대로)
-    const day = kstDate(now), name = (await holidayData(env)).days?.[day];
-    if (name) out.holiday = { day, name };
-  }
+  const day = kstDate(now), name = parse(r3?.results[0]?.data)?.days?.[day];   // 오늘이 공휴일이면 이름 (목록이 없으면 빠질 뿐, 화면은 그대로)
+  if (name) out.holiday = { day, name };
   if (!row) { out.line = `${place} 인원 기록이 아직 없어요.`; return out; }
   const { last_ok_count, last_ok_at, ...shown } = row;
   Object.assign(out, shown);
@@ -603,7 +606,7 @@ function eventText(kind, d, at) {
     return `프로그램 시작 (${d.pc || "이름 없음"}, 버전 ${d.v || "?"}, PC 켜진 지 ${dur(d.up || 0)}). ${prev}`;
   }
   if (kind === "holiday") {
-    if (d.expire) return `공휴일 인증키 사용 기간이 ${d.expire}에 끝납니다 (${d.left}일 남음). 공공데이터포털에서 연장 신청하세요`;
+    if (d.expire) return `공휴일 인증키 사용 기간이 ${d.expire}에 ${d.left < 0 ? "끝났습니다" : `끝납니다 (${d.left}일 남음)`}. 공공데이터포털에서 연장 신청하세요`;
     return d.ok ? `공휴일 목록 다시 받음 (${d.n}일)` : `공휴일 목록 받기 실패: ${d.why}. ${d.had ? "회원 화면은 전에 받은 목록으로 표시" : "회원 화면에 공휴일 표시가 나오지 않음"}`;
   }
   if (kind === "conflict") return `두 대가 같은 서버로 보내고 있음 (${d.a || "?"}, ${d.b || "?"})`;
@@ -819,8 +822,9 @@ async function dailyWeatherSummary(env) {
 /** 회원용: 오늘 10분 단위, 최근 30일 요일×시간대, 날씨와 인원 (미리 계산해 둔 것) */
 async function publicStats(env) {
   const now = Math.floor(Date.now() / 1000);
-  const read = async () => Object.fromEntries((await env.DB.prepare("SELECT key, data, at FROM summary").all())
-    .results.map((r) => [r.key, { ...JSON.parse(r.data), at: r.at }]));
+  // 깨진 줄은 없는 것으로 보고 아래에서 다시 계산한다
+  const read = async () => Object.fromEntries((await env.DB.prepare("SELECT key, data, at FROM summary WHERE key IN ('today', 'heat', 'weather')").all())
+    .results.map((r) => [r.key, parse(r.data), r.at]).filter(([, v]) => v).map(([k, v, at]) => [k, { ...v, at }]));
   let s = await read();
   if (!s.today || !s.heat) { await refreshSummary(env, now, true); s = await read(); }   // 처음 한 번
   if (!s.weather) { await refreshWeatherSummary(env, now); s = await read(); }
@@ -858,7 +862,7 @@ export default {
   async scheduled(event, env, ctx) {   // 1시간마다 날씨 기록, 날짜가 바뀌었으면 '날씨와 인원' 계산
     ctx.waitUntil(fetchWeather(env).catch((e) => console.error("weather", e)));
     ctx.waitUntil(dailyWeatherSummary(env).catch((e) => console.error("weather summary", e)));
-    ctx.waitUntil(dailyHolidays(env).catch((e) => console.error("holidays", e)));
+    ctx.waitUntil(refreshHolidays(env).catch((e) => console.error("holidays", e)));
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);

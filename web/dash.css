@@ -54,19 +54,21 @@
   .compare { font-size: 15px; margin: 18px 0 0; line-height: 1.5; word-break: keep-all; }
   .compare .muted { color: var(--sub); font-size: 13px; display: block; margin-top: 2px; }
   /* 오늘 날짜·시각·공휴일과 날씨 (첫 화면 맨 위, 2026-12-26) */
+  .today { --on-tint: #555555; } html.dark .today { --on-tint: #a9b2bc; }   /* 물든 배경 위에서도 읽히는 회색 (대비 4.5 이상) */
+  html.dark .hol { color: #ff8a8a; background: rgba(255, 107, 107, .14); }
   header + .today { margin-top: -4px; }
   .today { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 10px; margin: 0 2px 16px; }   /* 좁으면 날씨가 다음 줄로 */
   .today .d { font-size: 19px; font-weight: 700; letter-spacing: -0.3px; white-space: nowrap; }
-  .today .d.sat { color: #2f6fdc; } .today .d.red { color: #e5484d; }
+  .today .d.sat { color: #1f5bc4; } .today .d.red { color: #b8232a; }
   html.dark .today .d.sat { color: #6aa5ff; } html.dark .today .d.red { color: #ff6b6b; }
-  .today .t { font-size: 15px; color: var(--sub); margin-top: 3px; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-  .hol { font-size: 12px; font-weight: 700; color: #e5484d; background: rgba(229, 72, 77, .12); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .today .t { font-size: 15px; color: var(--on-tint); margin-top: 3px; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .hol { font-size: 12px; font-weight: 700; color: #b01c22; background: rgba(255, 255, 255, .6); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
   .wx { display: flex; align-items: center; gap: 8px; text-align: left; }
   .wx[hidden], .hol[hidden] { display: none; }
   .wx svg { width: 44px; height: 44px; flex: none; }
   .wx .tp { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; line-height: 1; white-space: nowrap; }
-  .wx .tp span { font-size: 15px; font-weight: 600; color: var(--sub); margin-left: 6px; letter-spacing: 0; }
-  .wx .src { font-size: 11px; color: var(--faint); margin-top: 4px; white-space: nowrap; }
+  .wx .tp span { font-size: 15px; font-weight: 600; color: var(--on-tint); margin-left: 6px; letter-spacing: 0; }
+  .wx .src { font-size: 11px; color: var(--on-tint); margin-top: 4px; white-space: nowrap; }
   .wx a { color: inherit; }
   /* 날씨에 따라 화면 위쪽 배경을 은은하게 (밝은/어두운 모드는 휴대폰 설정 그대로) */
   html[data-wx] body { background: linear-gradient(180deg, var(--tint) 0, var(--tint) 120px, var(--page) 320px) no-repeat, var(--page); }
@@ -148,8 +150,9 @@
   a.go { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px;
     color: var(--ink); text-decoration: none; }
   a.go:hover { border-color: var(--axis); }
-  a.go b { font-size: 16px; }
-  a.go span { color: var(--sub); font-size: 14px; }
+  a.go b { font-size: 16px; white-space: nowrap; }
+  a.go span { color: var(--sub); font-size: 14px; text-align: right; word-break: keep-all; }
+  @media (max-width: 380px) { a.go span { font-size: 12px; } }
   .basis { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
 
 /* 오늘 흐름: 최대(진한 파랑)·최소(파랑) 글자 범례 */

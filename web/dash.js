@@ -32,7 +32,18 @@
   const mins = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? " " + (m % 60) + "분" : ""}` : `${m}분`);
   const level = (n) => LEVELS.findIndex((l) => n <= l.max);
 
-  async function get(path, cache = "no-store") { const r = await fetch(location.origin + path, { cache, credentials: "same-origin" }); if (!r.ok) throw new Error(r.status); return r.json(); }
+  // 답이 10초 안에 다 오지 않으면 실패로 본다 (연결은 됐는데 답만 멈추면 옛 숫자가 '실시간'으로 계속 남아 있었음, 2026-12-26)
+  let skew = 0;   // 서버 시계 - 휴대폰 시계 (초, 응답의 Date 헤더). 오래된 날씨인지 볼 때만 쓴다
+  async function get(path, cache = "no-store") {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const r = await fetch(location.origin + path, { cache, credentials: "same-origin", signal: ctl.signal });
+      if (!r.ok) throw new Error(r.status);
+      const at = cache === "no-store" ? Date.parse(r.headers.get("Date")) : NaN;
+      if (at) skew = Math.round((at - Date.now()) / 1000);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
   const ok = (rows) => (rows || []).filter((r) => r.avg != null);   // 카메라가 끊겨 숫자가 없는 칸은 그래프에서 뺀다
   const stats = (u, from, to) => get(`/admin/stats.json?unit=${u}&from=${from}&to=${to}`).then((d) => ok(d.rows));
   function combine(rows) {
@@ -63,7 +74,7 @@
   function renderNow(d) {
     $("place").textContent = d.place || "홍제미탁구장";
     // 서버 답(place가 있음)이나 연결 실패일 때만 공휴일·날씨를 바꾼다. 새로고침 멈춤·불러오는 중일 때는 그대로 둔다
-    if (d.place != null || d.offline) { today.holiday = d.holiday || null; renderWeather(d); }
+    if (d.place != null || d.offline) { today.holiday = d.holiday || null; today.wx = d.weather || null; }
     renderToday();
     const big = $("big"), badge = $("badge"), marker = $("marker");
     if (d.ok) {
@@ -92,7 +103,7 @@
   // ---------- 오늘 날짜·시각·공휴일 (첫 화면 맨 위) ----------
   // 날짜와 시각은 이 휴대폰 시계로 한국 시간을 쓴다 (서버에 연결되지 않아도 나옴). 토요일 파랑, 일요일·공휴일 빨강.
   // 공휴일은 서버가 now.json에 오늘 것만 넣어 준다. 목록을 못 받았거나 서버에 닿지 않으면 표시만 빠진다.
-  const today = { holiday: null };
+  const today = { holiday: null, wx: null, drawn: "" };
   function renderToday() {
     const el = $("day");
     if (!el) return;
@@ -102,13 +113,22 @@
     el.className = "d" + (hol || wd === 0 ? " red" : wd === 6 ? " sat" : "");
     $("clock").textContent = hm(nowSec());
     $("hol").textContent = hol ? `${hol} · 공휴일` : ""; $("hol").hidden = !hol;
+    renderWeather();   // 새로고침이 멈춘 채 열어 둬도 오래된 날씨는 지우고, 해가 지면 달로 바꾼다
   }
-  if ($("day")) setInterval(renderToday, 15000);
 
   // ---------- 날씨 (서버가 1시간마다 받아 now.json에 함께 보냄, 2시간 넘은 것은 안 옴) ----------
-  // 그림 종류: Open-Meteo 날씨 코드 → 맑음·구름 조금·흐림·비·눈 (밤 19시~6시에 맑으면 달). 화면 위쪽 배경도 같은 종류로 물들인다
-  function sky(code, hour) {
-    const night = hour >= 19 || hour < 7;
+  const WX_MAX_AGE = 2 * 3600;   // 서버(WEATHER_MAX_AGE)와 같게
+  /** 홍제동(37.589, 126.944)에 해가 떠 있나. 날짜로 해 뜨고 지는 시각을 계산한다 (오차 몇 분. 12월 26일 07:45~17:20, 6월 21일 05:11~19:57) */
+  function sunUp(sec) {
+    const t = kst(sec), n = Math.floor((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5) + 1, R = Math.PI / 180;
+    const decl = -23.44 * R * Math.cos(2 * Math.PI * (n + 10) / 365), b = 2 * Math.PI * (n - 81) / 364, lat = 37.589 * R;
+    const noon = 12 + (135 - 126.944) / 15 - (9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b)) / 60;
+    const half = Math.acos((Math.sin(-0.833 * R) - Math.sin(lat) * Math.sin(decl)) / (Math.cos(lat) * Math.cos(decl))) / R / 15;
+    const h = t.getUTCHours() + t.getUTCMinutes() / 60;
+    return h >= noon - half && h < noon + half;
+  }
+  // 그림 종류: Open-Meteo 날씨 코드 → 맑음·구름 조금·흐림·비·눈 (해가 진 뒤 맑으면 달). 화면 위쪽 배경도 같은 종류로 물들인다
+  function sky(code, night) {
     if (code == null) return null;
     if (code <= 1) return night ? "moon" : "sun";
     if (code === 2) return night ? "moonpart" : "part";
@@ -132,11 +152,12 @@
     rain: '<g transform="translate(0,-5)">' + CLOUD + '</g><g stroke="#4a9be8" stroke-width="2.6" stroke-linecap="round"><line x1="14" y1="31" x2="12" y2="36"/><line x1="21" y1="31" x2="19" y2="36"/><line x1="28" y1="31" x2="26" y2="36"/></g>',
     snow: '<g transform="translate(0,-5)">' + CLOUD + '</g><g fill="#6fb1f0"><circle cx="13" cy="32" r="2.2"/><circle cx="21" cy="35" r="2.2"/><circle cx="29" cy="32" r="2.2"/></g>',
   };
-  function renderWeather(d) {
-    const el = $("weather"), w = d.weather, root = document.documentElement;
-    if (!el) return;
-    if (!w || w.temp == null) { el.hidden = true; delete root.dataset.wx; return; }
-    const k = sky(w.code, kst(nowSec()).getUTCHours());
+  function renderWeather() {
+    const el = $("weather"), w = today.wx, root = document.documentElement;
+    if (!w || w.temp == null || nowSec() + skew - w.at >= WX_MAX_AGE) { el.hidden = true; delete root.dataset.wx; today.drawn = ""; return; }
+    const k = sky(w.code, !sunUp(nowSec())), key = [k, w.at, w.temp, w.text, w.precip].join("|");
+    if (key === today.drawn) return;   // 바뀐 것이 없으면 다시 그리지 않는다
+    today.drawn = key;
     const rain = w.precip > 0 ? ` ${w.precip}mm` : "";
     el.innerHTML = (k ? `<svg viewBox="0 0 40 40" aria-hidden="true">${ICONS[k]}</svg>` : "")
       + `<div><div class="tp">${Math.round(w.temp)}°C<span>${esc(w.text || "")}${rain}</span></div>`
@@ -144,6 +165,7 @@
     el.hidden = false;
     if (k) root.dataset.wx = k === "moonpart" ? "part" : k; else delete root.dataset.wx;
   }
+  if ($("day")) { renderToday(); setInterval(renderToday, 15000); }   // 날짜는 서버 답을 기다리지 않고 바로
 
   /** 평소(최근 30일 같은 요일·시간대, 서버가 now.json에 함께 보냄)와 비교하는 문장 */
   function renderCompare(d) {
@@ -153,9 +175,9 @@
     }
     const t = kst(d.measured || d.updated), wd = t.getUTCDay(), h = t.getUTCHours(), u = d.usual;
     if (!u) { $("compare").innerHTML = `평소 ${WD[wd]}요일 ${h}시 기록이 아직 충분하지 않아요.`; return; }
-    const diff = Math.round(d.count - u.avg);
+    const avg = Math.round(u.avg), diff = d.count - avg;   // 보이는 숫자끼리 빼서 맞아떨어지게
     const tail = diff === 0 ? "와 비슷해요." : diff > 0 ? `보다 ${diff}명 많아요.` : `보다 ${-diff}명 적어요.`;
-    $("compare").textContent = `평소 ${WD[wd]}요일 ${h}시(평균 ${Math.round(u.avg)}명)${tail}`;
+    $("compare").textContent = `평소 ${WD[wd]}요일 ${h}시(평균 ${avg}명)${tail}`;
   }
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -174,7 +196,7 @@
     const startH = Math.min(9, Math.floor((pts[0].t - today0) / 3600));
     const endH = Math.min(24, Math.max(startH + 12, Math.ceil((nowSec() - today0) / 3600) + 1));
     const t0 = today0 + startH * 3600, t1 = today0 + endH * 3600;
-    const W = Math.max(280, el.clientWidth), H = 150, m = { l: 24, r: 8, t: 12, b: 24 };
+    const W = Math.max(240, el.clientWidth), H = 150, m = { l: 24, r: 8, t: 12, b: 24 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
     const raw = Math.max(4, ...pts.map((p) => p.max)), step = [1, 2, 5, 10, 20].find((s) => raw / s <= 4) || 50;
     const ymax = Math.ceil(raw / step) * step;
@@ -238,7 +260,7 @@
     if (!rows.length) { el.innerHTML = `<div class="empty">이 기간의 기록이 아직 없어요</div>`; $("trend-sum").innerHTML = "&nbsp;"; $("trend-table").innerHTML = ""; return; }
     const all = combine(rows), top = rows.reduce((a, b) => (b.avg > a.avg ? b : a));
     $("trend-sum").innerHTML = `평균 <b>${f1(all.avg)}명</b> &nbsp; 최대 <b>${all.max}명</b> &nbsp; <span class="muted">가장 붐빈 때 · </span><b>${keyLong[unit](top.key)}</b>`;
-    const W = Math.max(300, el.clientWidth), H = 240, m = { l: 28, r: 6, t: 22, b: 26 };
+    const W = Math.max(240, el.clientWidth), H = 240, m = { l: 28, r: 6, t: 22, b: 26 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
     const raw = Math.max(...rows.map((r) => r.max), 1), step = [1, 2, 5, 10, 20, 50].find((s) => raw / s <= 4) || 100;
     const ymax = Math.ceil(raw / step) * step, y = (v) => m.t + ph - (v / ymax) * ph;
@@ -325,7 +347,7 @@
       for (let t = Date.parse(days[0].day + "T12:00:00+09:00") / 1000, end = Date.parse(kstDate(1) + "T12:00:00+09:00") / 1000; t <= end; t += DAY) {
         const k = kst(t).toISOString().slice(0, 10); list.push(map.get(k) || { day: k });
       }
-      const W = Math.max(300, el.clientWidth), m = { l: 30, r: 8 }, pw = W - m.l - m.r;
+      const W = Math.max(240, el.clientWidth), m = { l: 30, r: 8 }, pw = W - m.l - m.r;
       const top = { t: 30, h: 64 }, sky = top.t + top.h + 18, bot = { t: top.t + top.h + 48, h: 120 }, H = bot.t + bot.h + 22;
       const svg = S("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "날짜별 평균 기온과 평균 인원" });
       const label = (y, s) => { const t = S("text", { x: 0, y, class: "ttl" }); t.textContent = s; svg.append(t); };
@@ -419,9 +441,21 @@
     catch { renderCheck({ chain: [{ name: "서버", st: "bad", note: "응답 없음" }], cause: unreachable().line, action: "", events: [] }); return null; }
   }
   async function loadTrend() {
-    const U = UNIT[unit];
-    try { cache.trend = await stats(unit, U.days ? kstDate(U.days - 1) : "2020-01-01", kstDate(0)); renderTrend(cache.trend); }
-    catch { $("c-trend").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
+    const u = unit, U = UNIT[u];
+    cache.trend = null;   // 받는 동안 화면 크기가 바뀌어도 전 단위 기록을 새 단위로 그리지 않게
+    try {
+      let rows = await stats(u, U.days ? kstDate(U.days - 1) : "2020-01-01", kstDate(0));
+      if (u !== unit) return;   // 그사이 다른 단위를 눌렀으면 늦게 온 답은 버린다
+      if (u === "hour") {       // 이번 시간까지 24시간만 (기록 없는 새벽 때문에 어제 아침까지 거슬러 갔음)
+        const k = kst(nowSec() - 23 * 3600).toISOString(), from = `${k.slice(0, 10)} ${k.slice(11, 13)}:00`;
+        rows = rows.filter((r) => r.key >= from);
+      }
+      cache.trend = rows; renderTrend(rows);
+    } catch {
+      if (u !== unit) return;
+      $("trend-title").textContent = U.title; $("trend-range").textContent = U.range; $("trend-sum").innerHTML = "&nbsp;"; $("trend-table").innerHTML = "";
+      $("c-trend").innerHTML = `<div class="empty">불러올 수 없어요</div>`;
+    }
   }
   /**
    * 통계: 서버가 10분·1시간마다 미리 계산해 둔 것(/public.json)을 열 때 한 번만 받는다 (자동 새로고침 없음).
@@ -434,7 +468,12 @@
       cache.slots = slots; cache.heat = heat; cache.wx = p.weather;
       renderFlow(slots); renderHeat(heat); renderWx(p.weather);
       if ($("basis")) $("basis").textContent = p.at ? `${dayTime(p.at)} 기준` : "";
-    } catch { $("c-flow").innerHTML = `<div class="empty">불러올 수 없어요</div>`; if ($("c-wx")) $("c-wx").innerHTML = `<div class="empty">불러올 수 없어요</div>`; }
+    } catch {   // 전에 받은 그래프도 남기지 않는다
+      cache.slots = cache.heat = cache.wx = null;
+      ["c-flow", "c-heat", "c-wx"].forEach((id) => ($(id).innerHTML = `<div class="empty">불러올 수 없어요</div>`));
+      $("ramp-legend").hidden = $("insights").hidden = true; $("wx-cmp").innerHTML = ""; $("wx-note").textContent = "";
+      $("basis").textContent = navigator.onLine === false ? "인터넷 연결 안 됨" : "받지 못함";
+    }
   }
 
   // ---------- 지금 인원 자동 새로고침 ----------
@@ -465,7 +504,7 @@
     }
     $("again").addEventListener("click", startLive);
   }
-  document.addEventListener("visibilitychange", () => {
+  if (PAGE !== "stats") document.addEventListener("visibilitychange", () => {   // 통계는 자동 새로고침이 없다
     if (document.hidden) { clearTimeout(live.timer); return; }   // 안 보는 동안은 받지 않는다
     // 다시 보면 바로 새로 받는다. 1분 넘게 지났으면 그동안의 옛 숫자를 먼저 지운다
     if (Date.now() - live.last > 60000) {

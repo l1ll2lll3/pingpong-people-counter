@@ -26,7 +26,8 @@
   .dot.bad { background:var(--warn); }
   .stats { display:inline-block; margin-top:20px; font-size:14px; color:var(--sub); text-decoration:none; }
   .stats:hover { color:var(--fg); }
-  .again { display:block; margin:18px auto 0; font:inherit; font-size:15px; font-weight:600; padding:10px 18px;
+  .again[hidden] { display:none; }   /* display:block이 hidden을 덮어 단추가 늘 보였음 (2026-12-26) */
+  .again:not([hidden]) { display:block; margin:18px auto 0; font:inherit; font-size:15px; font-weight:600; padding:10px 18px;
            border-radius:12px; border:1px solid var(--sub); background:var(--card); color:var(--fg); cursor:pointer; }
 </style>
 </head>
@@ -52,13 +53,18 @@
     return Math.floor(sec / 3600) + "시간 전";
   }
 
+  // 서버(또는 탁구장 PC) 시계 - 이 기기 시계. 응답의 Date 헤더로 안다. 기기 시계가 틀려도 '확인 불가'로 잘못 나오지 않게
+  let skew = 0;
+  const nowSec = () => Date.now() / 1000 + skew;
+  /** 한국 시각: 오늘 "22:30", 어제 "어제 22:30", 그 전 "12월 5일 22:30" (다른 화면과 같게) */
   function hm(sec) {
-    const d = new Date(sec * 1000);
-    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    const k = (s) => new Date((s + 9 * 3600) * 1000).toISOString(), t = k(sec), day = t.slice(0, 10), now = nowSec();
+    const pre = day === k(now).slice(0, 10) ? "" : day === k(now - 86400).slice(0, 10) ? "어제 " : +t.slice(5, 7) + "월 " + +t.slice(8, 10) + "일 ";
+    return pre + t.slice(11, 16);
   }
 
   function render(d) {
-    const now = Date.now() / 1000, age = now - d.updated;
+    const now = nowSec(), age = now - d.updated;
     const fresh = age < STALE_SEC;   // 탁구장 PC에서 2분 안에 소식이 왔는가
     // 숫자는 센 지 60초 안의 것만 보여 준다 (그보다 오래된 숫자는 '지금 인원'이 아님)
     const ok = d.status === "ok" && d.count !== null && fresh && now - (d.measured || d.updated) < 60;
@@ -92,25 +98,31 @@
 
   // 새로 받는 주기: Cloudflare는 count.json에 poll(초)·poll_for(초)를 넣어 보낸다 (보고 있는 동안 30초마다, 10분 뒤 멈춤).
   // 탁구장 PC의 내장 페이지는 Cloudflare 한도와 상관없으므로 15초마다 멈추지 않고 받는다 (탁구장에 걸어 두는 화면용).
-  let timer = 0, until = 0, last = 0, span = 600000;
+  let timer = 0, until = 0, last = 0, span = 600000, every = 15000;
   async function load() {
     clearTimeout(timer);
     let d = null;
+    const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), 10000);   // 답만 멈춰도 옛 숫자가 남지 않게
     try {
-      const r = await fetch(SRC + "?t=" + Date.now(), { cache: "no-store" });
+      const r = await fetch(SRC + "?t=" + Date.now(), { cache: "no-store", signal: ctl.signal });
       if (!r.ok) throw new Error(r.status);
+      const at = Date.parse(r.headers.get("Date"));
+      if (at) skew = (at - Date.now()) / 1000;
       d = await r.json();
       render(d);
     } catch (e) {
-      render({ count: null, status: "offline", updated: Date.now() / 1000 });
+      d = null;
+      render({ count: null, status: "offline", updated: nowSec() });
     }
+    clearTimeout(limit);
     last = Date.now();
     if (d && d.poll_for != null) $("stats").hidden = false;   // 통계가 있는 서버(Cloudflare)에서만
-    const every = ((d && d.poll) || 15) * 1000;
-    span = ((d && d.poll_for) || 0) * 1000;
-    if (!until) until = span ? Date.now() + span : Infinity;
+    if (d) {   // 받지 못했을 때는 전에 알던 주기를 그대로 쓴다 (처음에 실패하면 멈추지 않고 계속 받던 문제, 2026-12-26)
+      every = (d.poll || 15) * 1000; span = (d.poll_for || 0) * 1000;
+      if (!until) until = span ? Date.now() + span : Infinity;
+    }
     if (document.hidden) return;
-    const left = until - Date.now();
+    const left = until ? until - Date.now() : Infinity;
     timer = left > every ? setTimeout(load, every) : setTimeout(stop, Math.max(0, left));
   }
   function start() { until = 0; $("again").hidden = true; load(); }
