@@ -150,7 +150,7 @@
     moonpart: MOON(-4, -2, .8) + '<g transform="translate(3,3)">' + CLOUD + "</g>",
     cloud: '<g transform="translate(0,-1)">' + CLOUD + "</g>",
     rain: '<g transform="translate(0,-5)">' + CLOUD + '</g><g stroke="#4a9be8" stroke-width="2.6" stroke-linecap="round"><line x1="14" y1="31" x2="12" y2="36"/><line x1="21" y1="31" x2="19" y2="36"/><line x1="28" y1="31" x2="26" y2="36"/></g>',
-    snow: '<g transform="translate(0,-5)">' + CLOUD + '</g><g fill="#6fb1f0"><circle cx="13" cy="32" r="2.2"/><circle cx="21" cy="35" r="2.2"/><circle cx="29" cy="32" r="2.2"/></g>',
+    snow: `<g class="flake" stroke-width="2.6" stroke-linecap="round" fill="none">${[0, 60, 120, 180, 240, 300].map((a) => `<path transform="rotate(${a} 20 20)" d="M20 20V3.5M20 10.4l-4.4-4.4M20 10.4l4.4-4.4"/>`).join("")}</g>`,   // 큰 눈송이 (구름 아래 점은 비처럼 보여 바꿈, 2026-12-27 사용자 요청)
   };
   function renderWeather() {
     const el = $("weather"), w = today.wx, root = document.documentElement;

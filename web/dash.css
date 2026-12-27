@@ -66,6 +66,7 @@
   .wx { display: flex; align-items: center; gap: 8px; text-align: left; }
   .wx[hidden], .hol[hidden] { display: none; }
   .wx svg { width: 44px; height: 44px; flex: none; }
+  .wx .flake { stroke: #3f8fdc; } html.dark .wx .flake { stroke: #e3f1ff; }   /* 눈송이: 밝은 화면 파랑, 어두운 화면 흰빛 */
   .wx .tp { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; line-height: 1; white-space: nowrap; }
   .wx .tp span { font-size: 15px; font-weight: 600; color: var(--on-tint); margin-left: 6px; letter-spacing: 0; }
   .wx .yd { font-size: 13px; font-weight: 600; margin-top: 5px; white-space: nowrap; }
