@@ -12,7 +12,7 @@
  * (wrangler.toml [assets]). 정적 파일은 무료 한도의 요청 수에 들어가지 않는다. 이 Worker는 아래만 처리한다.
  *
  *   POST /api/count   탁구장 PC만 (Authorization: Bearer <API_TOKEN>)
- *   GET  /now         문장 페이지: "현재(17:45) 홍제미탁구장엔 대략 5명의 회원이 있습니다."
+ *   GET  /now         문장 페이지: "현재(17:45) 홍제미탁구클럽엔 대략 5명의 회원이 있습니다."
  *   GET  /now.txt     같은 문장, 글자만
  *   GET  /now.json    지금 상태 + 문장 + 평소(같은 요일·시간대) 평균 + 새로 받는 주기(poll, poll_for)
  *   GET  /count.json  {"count":4,"status":"ok","updated":…, "poll":30, "poll_for":600} (숫자 카드)

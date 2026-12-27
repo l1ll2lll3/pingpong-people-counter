@@ -72,7 +72,7 @@
 
   // ---------- 지금 인원 ----------
   function renderNow(d) {
-    $("place").textContent = d.place || "홍제미탁구장";
+    $("place").textContent = d.place || "홍제미탁구클럽";
     // 서버 답(place가 있음)이나 연결 실패일 때만 공휴일·날씨를 바꾼다. 새로고침 멈춤·불러오는 중일 때는 그대로 둔다
     if (d.place != null || d.offline) { today.holiday = d.holiday || null; today.wx = d.weather || null; }
     renderToday();

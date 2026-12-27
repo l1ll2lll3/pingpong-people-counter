@@ -30,5 +30,5 @@ database_id = "da843dbe-9ebd-4451-9f82-d858535d8d44"
 crons = ["7 * * * *"]
 
 [vars]
-PLACE_NAME = "홍제미탁구장"   # 문장 페이지에 쓰는 이름
+PLACE_NAME = "홍제미탁구클럽"   # 문장 페이지에 쓰는 이름
 HOLIDAY_KEY_UNTIL = "2028-12-26"   # 공휴일 인증키(secret HOLIDAY_KEY) 사용 기간 끝. 60일 전부터 관계자 화면에 알림. 연장하면 바꾼다
