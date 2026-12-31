@@ -36,8 +36,10 @@ const SLOT_SEC = 600;          // 10분
 // 날씨: 1시간마다 예약 실행(wrangler.toml [triggers])으로 홍제동 현재 날씨를 받아 D1 weather에 쌓는다.
 // 날씨에 따라 오는 사람 수가 다른지 보려는 기록이다 (2026-12-07 사용자 요청). 키가 필요 없는 Open-Meteo
 // (비상업 무료, 출처 표시 CC BY 4.0). 회원 화면에는 now.json에 붙여 보낸다 (요청 수 증가 없음).
+// models=icon_seamless(독일 기상청): 기본 모델은 0도 안팎의 눈을 이슬비로 준다 (2026-12-31 실제로 눈인데 0.3도 '이슬비').
+// 김포공항 관측 세 겨울과 비교해 눈 온 시간을 눈이라고 한 비율이 23% → 44%, 기온 차이도 더 작다 (docs/TEST.md).
 const WEATHER_URL = "https://api.open-meteo.com/v1/forecast?latitude=37.589&longitude=126.944"
-  + "&current=temperature_2m,precipitation,weather_code&timezone=Asia%2FSeoul";
+  + "&current=temperature_2m,precipitation,weather_code&timezone=Asia%2FSeoul&models=icon_seamless";
 const WEATHER_MAX_AGE = 2 * 3600;   // 이보다 오래된 날씨는 보여 주지 않는다 (옛 정보 금지)
 function weatherText(c) {
   if (c === 0) return "맑음";
@@ -57,9 +59,10 @@ async function fetchWeather(env) {
   const res = await fetch(WEATHER_URL, { headers: { "User-Agent": "PingPongPeopleCounter/1.0" } });
   if (!res.ok) throw new Error(`weather http ${res.status}`);
   const c = (await res.json()).current || {};
+  if (num(c.temperature_2m) == null || !Number.isInteger(c.weather_code)) throw new Error("weather empty");   // 빈 값으로 지난 기록을 덮지 않는다
   const now = Math.floor(Date.now() / 1000);
   await env.DB.prepare("INSERT OR REPLACE INTO weather (hour, temp, precip, code, at) VALUES (?1, ?2, ?3, ?4, ?5)")
-    .bind(now - (now % 3600), num(c.temperature_2m), num(c.precipitation), Number.isInteger(c.weather_code) ? c.weather_code : null, now)
+    .bind(now - (now % 3600), num(c.temperature_2m), num(c.precipitation), c.weather_code, now)
     .run();
 }
 
